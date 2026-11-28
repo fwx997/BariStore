@@ -1,5 +1,12 @@
 # AGENTS.md: BariStore
 
+> Branch `minis`: BariStore for Open Minis, kept at 1.1.2 (owner,
+> 2026-11-28). Apple removed Open Minis from the App Store; BariStore goes on
+> in rootshell on `main`. This branch publishes no release (CI builds main
+> only); its `docs/install.sh` installs v1.1.2, and every stable release on
+> main carries 1.1.2's baristore-aarch64 so 1.1.2's update check finds
+> itself.
+
 ## Goal
 
 An app store for iPhone/iPad that runs in **Open Minis** (1.16+), one device,

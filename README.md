@@ -5,14 +5,16 @@
 <p align="center"><b>An app store for iPhone and iPad that needs no computer.</b><br>
 Install, refresh and update sideloaded apps with a free Apple ID, on the device you hold.</p>
 
-<p align="center"><a href="https://barismd.github.io/BariStore/">Website</a> ·
+<p align="center"><b>This is BariStore for Open Minis (1.1.2).</b><br>
 <a href="#install">Install</a> ·
-<a href="https://github.com/barismd/BariStore/releases/latest">Latest release</a></p>
+<a href="https://github.com/barismd/BariStore/releases/tag/v1.1.2">Release 1.1.2</a> ·
+<a href="https://github.com/barismd/BariStore">BariStore for rootshell</a></p>
 
 > [!IMPORTANT]
-> **Apple has removed Open Minis from the App Store.** BariStore runs inside Open Minis, so it cannot be set up on
-> a new device for now. Where Open Minis is already installed, BariStore keeps working. BariStore is moving to a new
-> app store app as soon as possible: watch this page and the [website](https://barismd.github.io/BariStore/) for news.
+> **BariStore now goes on in [rootshell](https://apps.apple.com/app/id6755794662)**, since Apple removed Open Minis
+> from the App Store. Where Open Minis is installed, BariStore 1.1.2 keeps working and can still be installed with
+> the line below. It gets no new versions: new features and fixes come only for rootshell, so switching to it is
+> recommended: see [BariStore for rootshell](https://github.com/barismd/BariStore#install).
 
 <p align="center">
 <img src="docs/screens/featured.jpg" width="200" alt="Featured">&nbsp;
@@ -43,8 +45,11 @@ from the App Store, a **free Apple ID** and **Wi-Fi** with LocalDevVPN connected
 Paste this into Open Minis's terminal:
 
 ```sh
-wget -qO- https://barismd.github.io/BariStore/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/barismd/BariStore/minis/docs/install.sh | sh
 ```
+
+The old line (`wget -qO- https://barismd.github.io/BariStore/install.sh | sh`) still works in Open Minis and gives
+the same 1.1.2.
 
 The store opens and walks you through the rest:
 
@@ -53,8 +58,8 @@ The store opens and walks you through the rest:
 2. **Sign in** with your Apple ID (two-factor codes included).
 3. **Install** from Featured, or add any IPA.
 
-Next time, type `baristore`. Updates come through My Apps › Updates; Options › Log gives a report to share when
-something goes wrong.
+Next time, type `baristore`. Options › Log gives a report to share when something goes wrong. 1.1.2 is the last
+Open Minis build: its update check finds itself up to date.
 
 ## Safe by design
 

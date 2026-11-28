@@ -1,12 +1,12 @@
 #!/bin/sh
 # BariStore installer for Open Minis (Alpine aarch64). One line in Minis's
 # terminal:
-#   wget -qO- https://barismd.github.io/BariStore/install.sh | sh
-# Downloads the newest stable release, checks its SHA-256, installs
-# `baristore`, starts it.
+#   wget -qO- https://raw.githubusercontent.com/barismd/BariStore/minis/docs/install.sh | sh
+# Downloads 1.1.2, the last Open Minis build (BariStore goes on in rootshell),
+# checks its SHA-256, installs `baristore`, starts it.
 set -eu
 
-URL="https://github.com/barismd/BariStore/releases/latest/download"
+URL="https://github.com/barismd/BariStore/releases/download/v1.1.2"
 BIN_DIR="$HOME/.baristore/bin"
 
 case "$(uname -m)" in
