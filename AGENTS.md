@@ -341,6 +341,68 @@ applied nor shown for it (owner, 1.1.1).
   read "iPhone" everywhere; "device is enough").
 - Device tests come in **batches** the owner runs; keep their effort low.
 
+## a-Shell, branch `backup` (owner, 2026-11-29)
+
+rootshell's developer removed WebAssembly in a version not yet released, so
+the app may leave the App Store; a-Shell is the fallback platform. Everything
+but pairing is easy there; pairing is the hard part. `backup` (README
+untouched, nothing else changed) holds `ashell/`: the **Pairing Lab**, which
+tries every way we know to make the device list "Pair with BariStore" and
+pairs, each selectable and testable on a page (owner: "webui üzerinden seçip
+test edebileyim"). Installed with
+`curl -fsSL https://raw.githubusercontent.com/barismd/BariStore/backup/ashell/install.sh | sh`
+(a-Shell's `sh` without `-c` is dash, so a piped script runs; with `-c` it is
+ios_system's toy `sh`, which does no `$(…)`).
+
+- Language: **Python** (the owner's earlier a-Shell pairing was Python too).
+  Read in holzschu/a-shell (BSD-3, 2026-11-29): the only runtimes with BSD
+  sockets are Python 3.13 and Node 26 (full a-Shell only, jitless V8); wasm
+  (`wasm`/`wasm3`/`wasmkit`) has no sockets, Lua/JavaScriptCore/Perl have
+  none or no crypto, clang makes wasm. Python has every socket option, `cryptography` (ChaCha20-Poly1305, Ed25519; pure-Python fallbacks
+  in `pairlab/crypto.py`), `ctypes` maybe, threads, `http.server`.
+- a-Shell's entitlements (a-Shell.entitlements, Info.plist): **no**
+  `com.apple.developer.networking.multicast`, **no** NSBonjourServices; it has
+  NSLocalNetworkUsageDescription (its Relay), UIBackgroundModes audio, fetch,
+  remote-notification, and sets AVAudioSession `.playback` at launch. So the
+  multicast send BariStore does in rootshell may be refused (EHOSTUNREACH),
+  and DNSServiceRegister should answer PolicyDenied. Commands it has that
+  matter: `play` (AVPlayerViewController, Picture in Picture allowed, takes a
+  file path only), `say`, `pbcopy`, `ifconfig`, `wol` (broadcast), `nc`,
+  `openurl`/`internalbrowser` (its WKWebView), `ffmpeg`.
+- `pairlab/` (the protocol is `src/pairing` and `src/srp.rs` ported: SRP and
+  SipHash and OPACK checked against the Rust code itself through a small
+  oracle binary, `tests/test_protocol.py` with ORACLE=…): `transports.py` is
+  every way to get an announcement to the device's own mDNSResponder:
+  multicast (plain, bound to 5353 as a responder, IP_BOUND_IF, IPv6),
+  broadcast (limited, subnet, from 5353), unicast to the device's own Wi-Fi
+  address / 127.0.0.1 / IPv6 link-local (mDNSResponder takes responses that
+  reach 5353 whoever sent them), through LocalDevVPN (a datagram to 10.7.0.1
+  comes back as one from 10.7.0.1; the A record may say 10.7.0.1 too, and
+  the device's TCP connection to it comes back to the listener the same
+  way), raw IP, and DNSServiceRegister through ctypes. Options on top: the
+  announcement's shape (classic as siboot/BariStore, split, dual, nocf,
+  separate, meta), the A record's address, interval, port, code made at M1
+  or ahead. The Probe tab sends a question mDNSResponder answers through
+  each transport and shows which reach it, with iOS's error where not.
+  Results (runs with the owner's Yes/No, probes) are in
+  `~/baristore-lab/data/results.jsonl`, copyable from the page.
+- The code (owner: a-Shell cannot notify, so Picture in Picture "canlı
+  yayın", written the moment it is made): `display.py` channels, each
+  switchable: a live video that `play` shows (`hls.py`: H.264 IDR pictures of
+  I_PCM macroblocks, no encoder, in MPEG-TS with a silent MP3 track so iOS
+  keeps a-Shell running in the background; 0.5 s segments; `play` opens a
+  local playlist file pointing at the page's server, or live files on disk),
+  the pasteboard, `say`, the terminal, and the page's own canvas Picture in
+  Picture. Verified decodable by ffmpeg over HTTP.
+- Linux-verified (2026-11-29): `python3 -I ashell/tests/test_lab.py` (22:
+  pairing host against a mock device incl. wrong code, ahead, the M6
+  signature; transports against a stand-in responder on 127.0.0.1:5353; the
+  API; the video through ffmpeg) and `tests/test_protocol.py` (15); the page
+  in Playwright at iPhone size; install.sh in dash against a local server.
+  **Untested on a device: all of it** (which transport iOS lets through,
+  whether `play` takes the playlist file and the stream goes to Picture in
+  Picture, whether I_PCM decodes on Apple's decoder).
+
 ## Facts we rely on (and where they come from)
 
 - rootshell's WASM runtime (wasm/README.md, Resources/Wasm/wasm-worker.js,

@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BariStore Pairing Lab</title>
+<style>
+:root {
+  --bg: #f3f4f7; --card: #ffffff; --ink: #14161a; --dim: #626a76; --line: #e1e4ea;
+  --accent: #2563eb; --ok: #15803d; --bad: #b91c1c; --warn: #a16207; --chip: #eef1f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0e1013; --card: #181b20; --ink: #eceef2; --dim: #98a1ae; --line: #2a2f37;
+          --accent: #6ea0ff; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --chip: #232830; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 -apple-system, system-ui, sans-serif;
+       padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom)); }
+header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 16px 6px;
+         display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 17px; margin: 0; flex: 1; }
+.chip { background: var(--chip); border-radius: 99px; padding: 2px 10px; font-size: 12px; color: var(--dim); white-space: nowrap; }
+.chip.ok { color: var(--ok); } .chip.bad { color: var(--bad); } .chip.warn { color: var(--warn); }
+main { padding: 12px 16px; max-width: 760px; margin: 0 auto; }
+nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card);
+      border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 6; }
+nav button { flex: 1; background: none; border: 0; padding: 12px 0; color: var(--dim); font: inherit; font-size: 13px; }
+nav button.on { color: var(--accent); font-weight: 600; }
+section { display: none; } section.on { display: block; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+.card h3 { margin: 0 0 2px; font-size: 15px; }
+.card p { margin: 4px 0; color: var(--dim); font-size: 13px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 22px 0 2px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+button.b, a.b { background: var(--accent); color: #fff; border: 0; border-radius: 9px; padding: 8px 14px; font: inherit;
+                font-size: 14px; font-weight: 600; text-decoration: none; display: inline-block; }
+button.b.alt, a.b.alt { background: var(--chip); color: var(--ink); }
+button.b.bad { background: var(--bad); } button.b.ok { background: var(--ok); }
+button.b:disabled { opacity: .4; }
+select, input[type=text], input[type=number] { font: inherit; font-size: 14px; background: var(--chip); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
+label { font-size: 13px; color: var(--dim); display: block; margin: 8px 0 2px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+td, th { text-align: left; padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--dim); font-weight: 500; }
+code, pre { font: 12px ui-monospace, Menlo, monospace; }
+pre { background: var(--chip); border-radius: 8px; padding: 8px; overflow: auto; max-height: 260px; white-space: pre-wrap; word-break: break-word; }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .dim { color: var(--dim); }
+.ev { font: 12px ui-monospace, Menlo, monospace; margin: 1px 0; word-break: break-word; }
+.ev.ok { color: var(--ok); } .ev.err { color: var(--bad); } .ev.warn { color: var(--warn); } .ev.code { font-weight: 700; color: var(--accent); }
+#codebar { display: none; position: sticky; top: 46px; z-index: 4; background: var(--accent); color: #fff; text-align: center;
+           padding: 8px; font-size: 13px; }
+#codebar b { display: block; font-size: 40px; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 4px; }
+.toggle { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+canvas, video { width: 100%; max-width: 360px; border-radius: 10px; background: #000; display: block; }
+video { position: absolute; left: -9999px; }
+.hint { font-size: 12.5px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>BariStore Pairing Lab</h1>
+  <span id="runchip" class="chip">idle</span>
+</header>
+<div id="codebar"><span>Pairing code</span><b id="codebig"></b></div>
+<main>
+
+<section id="tab-try" class="on">
+  <div id="active"></div>
+
+  <details class="card" id="opts">
+    <summary>Options for the next run</summary>
+    <label>Announcement shape</label>
+    <select id="o-shape"></select>
+    <label>Address the A record gives</label>
+    <select id="o-addr">
+      <option value="auto">auto (Wi-Fi, else LocalDevVPN)</option>
+      <option value="wifi">Wi-Fi address</option>
+      <option value="vpn">10.7.0.1 (LocalDevVPN: the device's own services too)</option>
+      <option value="both">both</option>
+      <option value="custom">custom</option>
+    </select>
+    <input type="text" id="o-custom" placeholder="e.g. 192.168.1.20" style="margin-top:6px;display:none">
+    <div class="row">
+      <div><label>Send every (s)</label><input type="number" id="o-interval" min="1" max="120" style="width:80px"></div>
+      <div><label>Name shown</label><input type="text" id="o-name" style="width:130px"></div>
+      <div><label>Port (0 = any)</label><input type="number" id="o-port" min="0" max="65535" style="width:90px"></div>
+    </div>
+    <label>When the code is made</label>
+    <select id="o-code">
+      <option value="m1">when the device asks (as BariStore does)</option>
+      <option value="ahead">ahead, shown from the start</option>
+    </select>
+    <div class="row">
+      <div><label>This device's Wi-Fi IPv4 (blank = found)</label><input type="text" id="o-ip" style="width:150px"></div>
+      <div style="align-self:end"><button class="b alt" id="rescan">Rescan network</button></div>
+    </div>
+    <div id="net" class="hint" style="margin-top:8px"></div>
+  </details>
+
+  <div id="exps"></div>
+</section>
+
+<section id="tab-probe">
+  <div class="card">
+    <h3>Which doors are open?</h3>
+    <p>Sends a harmless mDNS question through every transport and listens for mDNSResponder's answer. It also makes
+       iOS ask for Local Network access the first time (tap Allow). A transport that sends and gets an answer
+       reaches mDNSResponder; that is the one worth trying.</p>
+    <div class="row"><button class="b" id="probe">Run probe</button><span id="probestate" class="dim"></span></div>
+  </div>
+  <div id="probeout"></div>
+</section>
+
+<section id="tab-code">
+  <div class="card">
+    <h3>Where the code goes</h3>
+    <p>The code is made the moment the device sends M1. a-Shell cannot send notifications, so it goes to every
+       channel switched on here.</p>
+    <div class="toggle"><input type="checkbox" id="c-pip"><label for="c-pip" style="margin:0">Picture in Picture video (a-Shell's <code>play</code>)</label></div>
+    <div class="toggle"><input type="checkbox" id="c-clipboard"><label for="c-clipboard" style="margin:0">Clipboard (paste it in Settings)</label></div>
+    <div class="toggle"><input type="checkbox" id="c-say"><label for="c-say" style="margin:0">Speak the digits</label></div>
+    <div class="toggle"><input type="checkbox" id="c-terminal"><label for="c-terminal" style="margin:0">Print in the terminal</label></div>
+    <div class="row">
+      <button class="b" id="testcode">Test with a code</button>
+      <button class="b alt" id="testclear">Clear</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Picture in Picture from a-Shell</h3>
+    <p>Starts a live video of the board and plays it with <code>play</code> (full screen first). Tap the PiP button in the
+       player, then go to Settings: the window floats over it and keeps a-Shell running. Needs the page's server
+       (this page) to stay open.</p>
+    <div class="row">
+      <select id="pipmode"><option value="http">playlist file → this server</option><option value="file">live files on disk</option></select>
+      <label class="row" style="margin:0"><input type="checkbox" id="pipaudio" checked> silent audio</label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="b" id="pipstart">Start video + play</button>
+      <button class="b alt" id="pipstop">Stop video</button>
+    </div>
+    <div id="pipstate" class="hint" style="margin-top:6px"></div>
+  </div>
+
+  <div class="card">
+    <h3>Picture in Picture from this page</h3>
+    <p>The same board drawn here, taken into the browser's own Picture in Picture. Works while this page keeps
+       running, so use it from a-Shell's own browser. Needs a tap.</p>
+    <canvas id="boardcv" width="640" height="352"></canvas>
+    <video id="boardvid" muted playsinline></video>
+    <div class="row" style="margin-top:8px">
+      <button class="b" id="webpip">Picture in Picture</button>
+      <span id="webpipstate" class="hint"></span>
+    </div>
+  </div>
+</section>
+
+<section id="tab-results">
+  <div class="card">
+    <h3>Results</h3>
+    <p>Every run and probe is saved on the device (<code id="datadir"></code>). Share them by copying or downloading.</p>
+    <div class="row">
+      <button class="b" id="copyres">Copy results</button>
+      <a class="b alt" href="/api/results.json" download>Download</a>
+      <a class="b alt" id="plist" href="/api/pairing.plist" style="display:none" download>pairing.plist</a>
+      <a class="b alt" id="plist2" href="/api/pairing-remote-only.plist" style="display:none" download>for apps</a>
+    </div>
+  </div>
+  <div id="resultlist"></div>
+  <h2>Log</h2>
+  <pre id="log"></pre>
+  <div class="row"><button class="b bad" id="quit">Quit the lab</button></div>
+</section>
+
+</main>
+<nav>
+  <button data-tab="try" class="on">Try</button>
+  <button data-tab="probe">Probe</button>
+  <button data-tab="code">Code</button>
+  <button data-tab="results">Results</button>
+</nav>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let S = null, lastStamp = "", lastKey = {};
+
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "X-Lab": "1", "Content-Type": "application/json" },
+                                body: JSON.stringify(body || {}) });
+  return r.json().catch(() => ({}));
+}
+
+// ---- tabs
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === "tab-" + b.dataset.tab));
+  window.scrollTo(0, 0);
+});
+
+// ---- options
+function options() {
+  return { shape: $("o-shape").value, addr: $("o-addr").value, custom_addr: $("o-custom").value,
+           interval: +$("o-interval").value || 5, name: $("o-name").value || "BariStore",
+           port: +$("o-port").value || 0, code_mode: $("o-code").value, ip: $("o-ip").value.trim() };
+}
+$("o-addr").onchange = () => { $("o-custom").style.display = $("o-addr").value === "custom" ? "" : "none"; };
+$("rescan").onclick = async () => { await api("/api/scan", { ip: $("o-ip").value.trim() }); refresh(); };
+
+function initOptions(s) {
+  if (lastKey.opts) return;
+  lastKey.opts = 1;
+  const d = s.defaults;
+  $("o-shape").innerHTML = Object.entries(s.shapes).map(([k, v]) => `<option value="${k}">${k}: ${esc(v)}</option>`).join("");
+  $("o-shape").value = d.shape; $("o-addr").value = d.addr; $("o-interval").value = d.interval; $("o-name").value = d.name;
+  $("o-port").value = d.port; $("o-code").value = d.code_mode;
+}
+
+// ---- Try
+function transportRows(ts) {
+  if (!ts || !ts.length) return "";
+  return `<table><tr><th>transport</th><th>sent</th><th>failed</th><th>last error / heard</th></tr>` + ts.map((t) =>
+    `<tr><td>${esc(t.id)}<div class="dim">${esc(t.target)}</div></td><td class="${t.sent ? "ok" : ""}">${t.sent}</td>` +
+    `<td class="${t.failed ? "bad" : ""}">${t.failed}</td><td>${esc(t.last_error || t.rx_last || "")}` +
+    `${t.rx ? `<div class="dim">heard ${t.rx} packets</div>` : ""}</td></tr>`).join("") + `</table>`;
+}
+
+function renderActive(s) {
+  const r = s.run, box = $("active");
+  const key = JSON.stringify([r && [r.id, r.status, r.connections, r.verdict, r.events.length, r.transports.map((t) => [t.sent, t.failed, t.rx])]]);
+  if (lastKey.active === key) return;
+  lastKey.active = key;
+  if (!r) { box.innerHTML = ""; return; }
+  const live = ["starting", "announcing", "listening", "connected"].includes(r.status);
+  const tone = r.paired ? "ok" : r.connections ? "ok" : "";
+  box.innerHTML = `<div class="card"><div class="row"><h3 class="grow">${esc(r.title)}</h3>
+      <span class="chip ${r.paired ? "ok" : live ? "warn" : ""}">${esc(r.status)}</span></div>
+    <p>Port <b>${r.port}</b> · A record ${esc(r.addresses.join(", ") || "none")} · shape ${esc(r.options.shape)}</p>
+    ${r.paired ? `<p class="ok"><b>Paired with ${esc(r.paired.name)}</b> (${esc(r.paired.model)}). pairing.plist is saved.</p>` : ""}
+    ${r.connections ? `<p class="ok"><b>The device connected</b> from ${esc(r.device_from.join(", "))}: the announcement reached it.</p>`
+      : live ? `<p>Now open <b>Settings › Privacy &amp; Security › Developer Mode</b> and look for “Pair with ${esc(r.options.name)}”.</p>` : ""}
+    ${transportRows(r.transports)}
+    <div class="row" style="margin:10px 0 4px">
+      ${live ? `<button class="b bad" id="stop">Stop</button>` : ""}
+      <span class="dim">Listed in Settings?</span>
+      <button class="b ${r.verdict === "seen" ? "ok" : "alt"}" data-v="seen">Yes</button>
+      <button class="b ${r.verdict === "not-seen" ? "bad" : "alt"}" data-v="not-seen">No</button>
+    </div>
+    <details ${live ? "open" : ""}><summary>Events</summary>${r.events.slice(-40).map((e) =>
+      `<div class="ev ${esc(e.kind)}">${e.t}s ${esc(e.text)}</div>`).join("")}</details></div>`;
+  const stop = $("stop"); if (stop) stop.onclick = async () => { await api("/api/stop"); refresh(); };
+  box.querySelectorAll("[data-v]").forEach((b) => b.onclick = async () => { await api("/api/verdict", { run: r.id, verdict: b.dataset.v }); refresh(); });
+}
+
+function renderExperiments(s) {
+  const key = JSON.stringify([s.experiments.map((e) => [e.id, e.unavailable, e.partial]), s.run && s.run.experiment, s.run && s.run.status]);
+  if (lastKey.exps === key) return;
+  lastKey.exps = key;
+  const running = s.run && ["starting", "announcing", "listening", "connected"].includes(s.run.status) ? s.run.experiment : "";
+  let html = "";
+  for (const g of s.groups) {
+    const list = s.experiments.filter((e) => e.group === g.id);
+    if (!list.length) continue;
+    html += `<h2>${esc(g.title)}</h2><p class="hint" style="margin:2px 0 6px">${esc(g.text)}</p>`;
+    for (const e of list) {
+      html += `<div class="card"><div class="row"><h3 class="grow">${esc(e.title)}</h3>
+        <button class="b ${running === e.id ? "alt" : ""}" data-start="${e.id}" ${e.unavailable ? "disabled" : ""}>${running === e.id ? "Restart" : "Start"}</button></div>
+        <p>${esc(e.summary)}</p>
+        ${e.unavailable ? `<p class="bad">Cannot run here: ${esc(e.unavailable)}</p>` : ""}
+        ${e.partial ? `<p class="warn">Skips: ${esc(e.partial)}</p>` : ""}</div>`;
+    }
+  }
+  $("exps").innerHTML = html;
+  $("exps").querySelectorAll("[data-start]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    const r = await api("/api/start", { experiment: b.dataset.start, options: options() });
+    if (r && r.ok === false) alert(r.error || "could not start");
+    window.scrollTo(0, 0);
+    refresh();
+  });
+}
+
+function renderNet(s) {
+  const n = s.net, w = n.wifi, v = n.vpn;
+  $("net").innerHTML = `Wi-Fi ${w ? `<b>${esc(w.addr)}</b> (${esc(w.iface)})` : "<b class=bad>not found</b>"} ·
+    LocalDevVPN ${v ? `<b class=ok>${esc(v.addr)} → ${esc(v.peer)}</b>` : "<b class=warn>not seen</b>"} · IPv6 ${n.v6 ? esc(n.v6) : "none"}<br>
+    Python ${esc(s.env.python)} · crypto ${esc(s.env.crypto)} · ctypes ${s.env.ctypes ? "yes" : "no"} · ifconfig via ${esc(n.how)}`;
+}
+
+// ---- Probe
+$("probe").onclick = async () => { await api("/api/probe"); refresh(); };
+function renderProbe(s) {
+  $("probestate").textContent = s.probing ? "running…" : "";
+  $("probe").disabled = s.probing;
+  const p = s.probe;
+  const key = JSON.stringify(p);
+  if (lastKey.probe === key) return;
+  lastKey.probe = key;
+  if (!p) { $("probeout").innerHTML = ""; return; }
+  $("probeout").innerHTML = `<div class="card"><table><tr><th>transport</th><th>send</th><th>answer from mDNSResponder</th></tr>` +
+    p.results.map((r) => {
+      const ok = r.send === "ok";
+      const cls = !ok ? "bad" : r.replies ? "ok" : "warn";
+      return `<tr><td>${esc(r.id)}<div class="dim">${esc(r.target)}</div></td><td class="${ok ? "ok" : "bad"}">${esc(r.send)}</td>
+        <td class="${cls}">${ok ? (r.replies ? `yes (${r.replies}${r.ms != null ? ", " + r.ms + " ms" : ""})<div class="dim">${esc(r.reply)}</div>`
+          : "none" + (r.echo ? ` (our own datagram came back ${r.echo}×)` : "")) : ""}</td></tr>`;
+    }).join("") + `</table><p class="hint">“ok” alone means iOS let the datagram go. “yes” means mDNSResponder answered it, so an announcement sent the same way arrives there.</p></div>`;
+}
+
+// ---- Code
+["pip", "clipboard", "say", "terminal"].forEach((k) => $("c-" + k).onchange = () => {
+  const channels = {}; channels[k] = $("c-" + k).checked; api("/api/display", { channels });
+});
+$("testcode").onclick = async () => { await api("/api/test-code"); refresh(); };
+$("testclear").onclick = async () => { await api("/api/test-code", { clear: true }); refresh(); };
+$("pipstart").onclick = async () => {
+  const r = await api("/api/pip", { action: "start", mode: $("pipmode").value, audio: $("pipaudio").checked });
+  $("pipstate").textContent = r.played ? "play exited with " + r.played.status + (r.played.status ? " (it did not start: is this a-Shell?)" : "") : (r.error || "");
+  refresh();
+};
+$("pipstop").onclick = async () => { await api("/api/pip", { action: "stop" }); refresh(); };
+
+function renderCode(s) {
+  const b = s.board;
+  for (const k of ["pip", "clipboard", "say", "terminal"]) {
+    const el = $("c-" + k); if (document.activeElement !== el) el.checked = !!b.channels[k];
+  }
+  const p = s.pip;
+  $("pipstate").textContent = p.running ? `video running (${p.mode}); the player fetched ${p.served} segments` +
+    (p.played ? `; play exited with ${p.played.status}` : "") : ($("pipstate").textContent || "");
+  const bar = $("codebar");
+  if (b.state === "code") { bar.style.display = "block"; $("codebig").textContent = b.code.slice(0, 3) + " " + b.code.slice(3); document.title = b.code + " · Pairing Lab"; }
+  else { bar.style.display = "none"; document.title = "BariStore Pairing Lab"; }
+}
+
+// ---- web Picture in Picture: the board on a canvas, as a video
+const cv = $("boardcv"), vid = $("boardvid"), ctx = cv.getContext("2d");
+const TONES = { idle: ["#1c1c1c", "#fff"], code: ["#0a2a55", "#fff"], ok: ["#0d4a2c", "#fff"], bad: ["#5b1313", "#fff"] };
+function drawBoard() {
+  const b = S && S.board; if (!b) return;
+  const t = TONES[b.tone] || TONES.idle;
+  ctx.fillStyle = t[0]; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = t[1]; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const lines = b.lines; let total = 0; lines.forEach((l) => total += l[1] * 14 + 22);
+  let y = (cv.height - total) / 2;
+  for (const [text, scale] of lines) {
+    const px = scale * 13; ctx.font = `700 ${px}px ui-monospace, Menlo, monospace`;
+    ctx.fillText(text, cv.width / 2, y + px / 2); y += px + 22;
+  }
+}
+setInterval(drawBoard, 250);
+let streamed = false;
+$("webpip").onclick = async () => {
+  try {
+    if (!streamed) { vid.srcObject = cv.captureStream(8); streamed = true; }
+    await vid.play();
+    if (vid.requestPictureInPicture) await vid.requestPictureInPicture();
+    else if (vid.webkitSetPresentationMode) vid.webkitSetPresentationMode("picture-in-picture");
+    else throw new Error("this browser has no Picture in Picture for video");
+    $("webpipstate").textContent = "in Picture in Picture";
+  } catch (e) { $("webpipstate").textContent = "failed: " + e.message; }
+};
+
+// ---- Results
+$("copyres").onclick = async () => {
+  const text = JSON.stringify(S.results, null, 1);
+  try { await navigator.clipboard.writeText(text); $("copyres").textContent = "Copied"; }
+  catch (e) { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); $("copyres").textContent = "Copied"; }
+  setTimeout(() => $("copyres").textContent = "Copy results", 1500);
+};
+$("quit").onclick = async () => { if (confirm("Quit the lab? Announcements stop.")) { await api("/api/quit"); document.body.innerHTML = "<p style='padding:24px'>The lab ended. Run it again from a-Shell.</p>"; } };
+function renderResults(s) {
+  $("datadir").textContent = s.data_dir;
+  $("plist").style.display = $("plist2").style.display = s.has_pairing ? "" : "none";
+  const key = JSON.stringify(s.results.map((r) => [r.id, r.verdict, r.status, r.ts]));
+  if (lastKey.results !== key) {
+    lastKey.results = key;
+    $("resultlist").innerHTML = s.results.slice().reverse().map((r) => {
+      if (r.type === "probe") return `<div class="card"><h3>Probe</h3><p>${new Date(r.ts * 1000).toLocaleTimeString()} · ` +
+        r.results.map((x) => `${esc(x.id)} ${x.send === "ok" ? (x.replies ? "<b class=ok>answered</b>" : "sent") : "<span class=bad>" + esc(x.send) + "</span>"}`).join(" · ") + `</p></div>`;
+      const v = r.verdict === "seen" ? "<b class=ok>listed</b>" : r.verdict === "not-seen" ? "<b class=bad>not listed</b>" : "<span class=dim>no verdict</span>";
+      return `<div class="card"><h3>${esc(r.title)}</h3><p>${v} · ${r.paired ? "<b class=ok>paired</b>" : r.connections ? "<b class=ok>device connected</b>" : "no connection"} · shape ${esc(r.options.shape)}, A ${esc((r.addresses || []).join(", "))}</p>
+        <p>${(r.transports || []).map((t) => `${esc(t.id)}: ${t.sent} sent, ${t.failed} failed${t.last_error ? " (" + esc(t.last_error) + ")" : ""}`).join("<br>")}</p></div>`;
+    }).join("");
+  }
+  $("log").textContent = s.log.join("\n");
+}
+
+// ---- state loop
+async function refresh() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    S = s;
+    initOptions(s);
+    const r = s.run;
+    const chip = $("runchip");
+    chip.textContent = r ? r.status : "idle";
+    chip.className = "chip " + (r && r.paired ? "ok" : r && ["announcing", "listening", "connected", "starting"].includes(r.status) ? "warn" : "");
+    renderActive(s); renderExperiments(s); renderNet(s); renderProbe(s); renderCode(s); renderResults(s);
+  } catch (e) {
+    $("runchip").textContent = "lab not answering"; $("runchip").className = "chip bad";
+  }
+}
+refresh(); setInterval(refresh, 1000);
+</script>
+</body>
+</html>
