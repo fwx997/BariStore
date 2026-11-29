@@ -143,6 +143,15 @@ applied nor shown for it (owner, 1.1.1).
   command (which a script cannot run), so settings written by the installer
   would apply only after rootshell left the front once; it would also pin
   them to this device.
+- Test builds (owner, 2026-11-29: "test branchı aç ve readme'ye linki
+  koy"): the `test` branch carries x.y.z-alpha.N, which CI publishes as
+  prereleases; main's README links to it ("Test builds"), and the test
+  branch's README starts with its own install line,
+  `sh -c "$(curl -fsSL https://raw.githubusercontent.com/barismd/BariStore/test/docs/install-test.sh)"`
+  (`docs/install-test.sh`: the first build in GitHub's list, which is by
+  version, so the newest test build; the website's line always takes the
+  latest release). A test build updates to newer test builds; the
+  released line goes back.
 - One install line for testing too (owner: "tek curl | sh linki"):
   rootshell's `sh` runs no script piped to it (a bare `sh`, or `sh` with
   only flags, does nothing; LocalShellSession+Input.swift), so the line is
@@ -522,7 +531,19 @@ applied nor shown for it (owner, 1.1.1).
   (siboot 0.19.1): the saved port, 49152, the ports Bonjour lists for
   `_remotepairing._tcp` (rootshell may browse it; those at this device's own
   addresses first, as atelier-install does), then 49153–65535 except 62078,
-  one connect at a time.
+  one connect at a time (`session::find_port`). Owner, 2026-11-29 (1.2.1):
+  with Wi-Fi off and mobile data on, My Apps showed no App IDs and no icons
+  and the page said BariStore was closed while Location Diary Mode kept it
+  running: LocalDevVPN carries the connection there but the device refuses
+  it, so the search went on to knock on every dynamic port for 90 s, each
+  refused connect a call that holds the program and none of them letting
+  another task run (a ticker task got 0 ticks in 5 s in rootshell's
+  worker; the timeout around it could not end it either). Now the long
+  search runs only when Bonjour (1.5 s) lists a RemotePairing service,
+  which it does on Wi-Fi only; without one the answer is at once "does not
+  answer through LocalDevVPN: needs Wi-Fi" (`NO_ANSWER`), Wi-Fi is marked
+  off so the next check looks again (`route`), and the search, when it
+  runs, lets the other tasks run after every 8 knocks (49 ticks of 50).
 - iOS 27.2+: every RemoteXPC handshake on a tunnel must present the same host
   UUID (idevice); we keep one per install (`~/.baristore/host-uuid`).
 - SideStore nightlies read `Documents/PairingFile_RemoteRP.plist` only with
@@ -707,7 +728,7 @@ applied nor shown for it (owner, 1.1.1).
 ## Verified vs not
 
 Linux-verified for 1.2.1 (big IPAs, Reddit 2026-11-29): the unit tests
-natively (81) and in rootshell's worker (67); scripts/rootshell.mjs now
+natively (83 at 1.2.2) and in rootshell's worker (69); scripts/rootshell.mjs now
 holds back a connection's bytes past 4 MB until receives take them, as
 Network.framework does (it kept them all with Buffer.concat, and a 213 MB
 upload froze the runner). In that worker, a synthetic YouTube-like IPA
@@ -724,6 +745,12 @@ an app and no LocalDevVPN: the step, then the error, wrapped to 34
 columns, and its notification) and with a store running (`--join refresh`
 followed that store's task to its end). Untested on device: Open Local
 Shell and Connect LocalDevVPN in a Shortcut.
+1.2.2 (mobile data froze the page): `find_port` natively and in that
+worker: refused and nothing in Bonjour gives `NO_ANSWER` at once; refused
+and then answered on the port Bonjour lists; the long search with a
+ticker beside it (49 ticks in 5 s; 0 without the yield, as 1.2.1 had it).
+Untested on device: the refusal on mobile data (the owner's alpha.3 log
+says refused, not silent; a silent SYN would still hold `connect`).
 A store started off Wi-Fi (ifconfig.txt without en0), in that worker: Check
 looked again (1.5 s, Bonjour found nothing there: "join Wi-Fi and try
 again"), at once again within 5 s, and looked again after 5 s; the page's

@@ -9,6 +9,17 @@ Install, refresh and update sideloaded apps with a free Apple ID.</p>
 <a href="#install">Install</a> ·
 <a href="https://github.com/barismd/BariStore/releases/latest">Latest release</a></p>
 
+> [!WARNING]
+> **This is the test branch.** Its builds are test builds (prereleases, such as 1.2.2-alpha.1) with fixes that
+> are not released yet: try them, and tell us what works. To install the newest test build, paste this line into a
+> rootshell tab (quit BariStore first, with ⏻ on its page):
+>
+> ```sh
+> sh -c "$(curl -fsSL https://raw.githubusercontent.com/barismd/BariStore/test/docs/install-test.sh)"
+> ```
+>
+> A test build updates to newer test builds. Back to the released build: the install line [below](#install).
+
 > [!NOTE]
 > Apple removed Open Minis, the app BariStore first ran in, from the App Store. BariStore goes on in
 > [rootshell](https://apps.apple.com/app/id6755794662). Still on Open Minis?
