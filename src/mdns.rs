@@ -208,15 +208,6 @@ pub fn own_addresses() -> (Vec<[u8; 4]>, &'static str) {
     (Vec::new(), "nowhere")
 }
 
-/// Whether a Wi-Fi network is joined now (for a store started without
-/// one): Bonjour finds RemotePairing hosts, this device's own among them,
-/// which it does not on mobile data. (Its own multicast does not come back
-/// to a program in rootshell, see `echoed_address`.) The look blocks for
-/// its whole time.
-pub fn wifi_now() -> bool {
-    crate::rootshell::bonjour_lookup("_remotepairing._tcp", 1500).is_ok_and(|found| !found.is_empty())
-}
-
 /// A question only this run asks, sent to the mDNS group from a socket on
 /// 5353 (shared with mDNSResponder): the group sends it back to this
 /// device too, from the device's own address.
