@@ -352,7 +352,9 @@ pairs, each selectable and testable on a page (owner: "webui üzerinden seçip
 test edebileyim"). Installed with
 `curl -fsSL https://raw.githubusercontent.com/barismd/BariStore/backup/ashell/install.sh | sh`
 (a-Shell's `sh` without `-c` is dash, so a piped script runs; with `-c` it is
-ios_system's toy `sh`, which does no `$(…)`).
+ios_system's toy `sh`, which does no `$(…)`). In a-Shell `$HOME` is the app
+container, which cannot be written (owner's first run: `mkdir: Operation not
+permitted`): the lab installs into Documents and keeps its data next to itself.
 
 - Language: **Python** (the owner's earlier a-Shell pairing was Python too).
   Read in holzschu/a-shell (BSD-3, 2026-11-29): the only runtimes with BSD
@@ -385,7 +387,7 @@ ios_system's toy `sh`, which does no `$(…)`).
   or ahead. The Probe tab sends a question mDNSResponder answers through
   each transport and shows which reach it, with iOS's error where not.
   Results (runs with the owner's Yes/No, probes) are in
-  `~/baristore-lab/data/results.jsonl`, copyable from the page.
+  `Documents/baristore-lab/data/results.jsonl`, copyable from the page.
 - The code (owner: a-Shell cannot notify, so Picture in Picture "canlı
   yayın", written the moment it is made): `display.py` channels, each
   switchable: a live video that `play` shows (`hls.py`: H.264 IDR pictures of

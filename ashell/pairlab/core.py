@@ -19,7 +19,18 @@ DEFAULTS = {"shape": "classic", "addr": "auto", "custom_addr": "", "interval": 5
 
 
 def data_dir():
-    return os.environ.get("LAB_DATA") or os.path.join(os.path.expanduser("~"), "baristore-lab", "data")
+    """Next to the lab's own files: where it was installed is writable (in
+    a-Shell `~` is the read-only app container)."""
+    if os.environ.get("LAB_DATA"):
+        return os.environ["LAB_DATA"]
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+    for d in (here, os.path.join(os.path.expanduser("~"), "Documents", "baristore-lab", "data")):
+        try:
+            os.makedirs(d, exist_ok=True)
+            return d
+        except OSError:
+            continue
+    return here
 
 
 class Log:

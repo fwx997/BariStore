@@ -1,7 +1,7 @@
 """BariStore Pairing Lab, for a-Shell: python3 lab.py [--port N] [--browser internal|safari|none]
 
 Starts the page on 127.0.0.1, opens it, and runs until Quit on the page or
-Ctrl-C. Everything it keeps is in ~/baristore-lab/data."""
+Ctrl-C. Everything it keeps is in the data folder next to it."""
 
 import argparse
 import os
