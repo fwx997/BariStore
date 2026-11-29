@@ -2,13 +2,14 @@
 code must reach the user while Settings is in front, so there are several
 channels, each switchable on the page:
 
-* pip        a live video (hls.py) played by a-Shell's `play`, taken into
-             Picture in Picture; it also keeps a-Shell running in the
-             background. Its picture follows the board at once.
-* clipboard  the code on the pasteboard (`pbcopy`), to paste into Settings.
-* say        the digits spoken (`say`).
-* terminal   big digits in a-Shell's window.
-* page       the page's own overlay and web Picture in Picture (ui.html).
+* pip        Picture in Picture, started with every run (owner: it must show
+             the code the moment it is made and keep a-Shell running in the
+             background): `web`, the page's own canvas video (ui.html, started
+             by the tap on Start); `http` / `file`, a live video (hls.py)
+             that a-Shell's `play` shows.
+* say        the digits spoken (`say`), off by default.
+* terminal   big digits in a-Shell's window, off by default (Settings enters
+             the code on a number pad, so the pasteboard is no channel).
 
 The board is what every channel shows: a state (waiting, code, paired...), the
 code, a line of text."""
@@ -23,6 +24,7 @@ STATES = {
     "idle": ("idle", [("BARISTORE LAB", 3), ("NO CODE YET", 3)]),
     "waiting": ("idle", [("WAITING FOR", 3), ("SETTINGS", 4)]),
     "connected": ("idle", [("DEVICE", 4), ("CONNECTED", 4)]),
+    "pin": ("idle", [("THE DEVICE", 4), ("WANTS A CODE", 4)]),
     "wrong": ("bad", [("WRONG CODE", 4), ("A NEW ONE COMES", 2)]),
     "paired": ("ok", [("PAIRED", 6)]),
     "failed": ("bad", [("FAILED", 6)]),
@@ -37,13 +39,16 @@ class Board:
         self.code = ""
         self.text = ""
         self.stamp = time.time()
-        self.channels = {"pip": True, "clipboard": True, "say": True, "terminal": True}
+        self.channels = {"say": False, "terminal": False}
+        self.pip_mode = "web"
+        self.pip_audio = True
         self.say_lock = threading.Lock()
 
     def snapshot(self):
         with self.lock:
+            lines, tone = self._lines()
             return {"state": self.state, "code": self.code, "text": self.text, "stamp": self.stamp,
-                    "channels": dict(self.channels), "lines": self._lines()[0], "tone": self._lines()[1]}
+                    "channels": dict(self.channels), "pip_mode": self.pip_mode, "lines": lines, "tone": tone}
 
     def _lines(self):
         if self.state == "code":
@@ -72,8 +77,6 @@ class Board:
         spaced = " ".join(code)
         if channels.get("terminal"):
             self._terminal(code)
-        if channels.get("clipboard"):
-            self._clipboard(code)
         if channels.get("say"):
             self._say(spaced)
 
@@ -82,18 +85,6 @@ class Board:
             print("\a\n  PAIRING CODE:  %s %s\n" % (code[:3], code[3:]), flush=True)
         except Exception:
             pass
-
-    def _clipboard(self, code):
-        try:
-            with os.popen("pbcopy", "w") as p:
-                p.write(code)
-            self.log("clipboard: the code is on the pasteboard")
-        except Exception:
-            try:
-                os.system("echo %s | pbcopy" % code)
-                self.log("clipboard: the code is on the pasteboard (echo | pbcopy)")
-            except Exception as e:
-                self.log("clipboard: pbcopy failed: %s" % e)
 
     def _say(self, spaced):
         if not self.say_lock.acquire(False):
@@ -119,9 +110,19 @@ class Pip:
         self.port = None
         self.played = None
         self.mode = None
+        self.requests = []
+        self.counts = {"playlist": 0, "segment": 0}
 
     def running(self):
         return self.stream is not None
+
+    def note_request(self, name, agent, status):
+        """What fetched the stream (the player's own User-Agent says
+        AppleCoreMedia): the proof that `play` got as far as the server."""
+        kind = "segment" if name.endswith(".ts") else "playlist"
+        self.counts[kind] += 1
+        self.requests.append("%s %s %s %s" % (time.strftime("%H:%M:%S"), name, status, (agent or "")[:60]))
+        del self.requests[:-12]
 
     def start(self, port, mode="http", audio=True):
         """Starts the stream and tells a-Shell to play it. mode `http`: a local
@@ -129,6 +130,7 @@ class Pip:
         segments written as files, which `play` opens directly."""
         self.stop()
         self.port, self.mode = port, mode
+        self.requests, self.counts = [], {"playlist": 0, "segment": 0}
         self.stream = hls.Stream(self.board.pip_lines, audio=audio)
         self.stream.start()
         os.makedirs(self.dir, exist_ok=True)

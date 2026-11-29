@@ -396,7 +396,36 @@ permitted`): the lab installs into Documents and keeps its data next to itself.
   local playlist file pointing at the page's server, or live files on disk),
   the pasteboard, `say`, the terminal, and the page's own canvas Picture in
   Picture. Verified decodable by ffmpeg over HTTP.
-- Linux-verified (2026-11-29): `python3 -I ashell/tests/test_lab.py` (22:
+- Device findings (owner's iPhone 14, iOS 27.2.1, a-Shell Python 3.13, ctypes
+  and `cryptography` present, 2026-11-29): multicast (v4, v6, bound, boundif)
+  and 255.255.255.255 send fail with EHOSTUNREACH; the subnet broadcast
+  address and unicast to the device's own Wi-Fi address, 127.0.0.1 and its
+  IPv6 link-local send fine and mDNSResponder answers the question
+  (`_services._dns-sd._udp.local`); a datagram from 5353 to the broadcast
+  address comes back to the sender; raw IP: EPERM; DNSServiceRegister:
+  NoAuth. Yet no run (broadcast, unicast, loopback, VPN) listed "Pair with
+  BariStore" in Settings, and no device connected. Theory: mDNSResponder
+  ignores an unsolicited response that did not arrive as a multicast, so
+  reaching it is not enough. 1.x of the lab therefore measures the cache
+  itself (`mdns.resolve`: announce a made-up `.local` host through a
+  transport, resolve it with getaddrinfo: an answer means the A record is
+  cached), whether multicast can be *received* (a responder in the process
+  could then answer Settings' own questions by unicast), LocalDevVPN's
+  reflection for UDP and TCP (utun3 had 10.7.1.1 on the device, not 10.7.0.x:
+  the VPN is found by any 10.7.x address on a utun, its peer from ifconfig),
+  and the device's RemotePairing service dialled from this side (pair as the
+  controller, no announcement; `controller.py`). More transports: every
+  address of every interface (IPv4 and IPv6), IP_PKTINFO, connect(), bound to
+  the Wi-Fi address, IP_BOUND_IF for broadcast, 224.0.0.1. Owner's wishes:
+  the probe runs first and the Try tab lists what got through with each
+  one's output; every Start starts Picture in Picture (the page's own, from
+  the tap, outside the tabs so leaving one does not stop its frames, or
+  `play`; the player's requests to the server are counted: the first device
+  try showed a black player and 0 segments fetched, cause unknown); no
+  speech, terminal output or pasteboard by default (Settings takes the code
+  on a number pad); Copy buttons for the report and the log. Audio is AAC
+  (ADTS, a silent frame taken from ffmpeg's encoder), not MP3.
+- Linux-verified (2026-11-29): `python3 -I ashell/tests/test_lab.py` (29:
   pairing host against a mock device incl. wrong code, ahead, the M6
   signature; transports against a stand-in responder on 127.0.0.1:5353; the
   API; the video through ffmpeg) and `tests/test_protocol.py` (15); the page

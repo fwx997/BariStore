@@ -125,26 +125,40 @@ def route_address():
     return None
 
 
+def _is_vpn(iface, entry):
+    """LocalDevVPN's tunnel: a utun with an 10.7.x.x address (its own, or its
+    peer's; the peer is 10.7.0.1 in the versions we know)."""
+    return iface.startswith(("utun", "ipsec")) and (
+        entry["addr"].startswith("10.7.") or (entry["peer"] or "").startswith("10.7."))
+
+
 def discover():
-    """A dict: interfaces, wifi {iface, addr, mask, broadcast, ifindex}, vpn
-    {iface, addr, peer} (LocalDevVPN), v6 (en0's link-local), how."""
+    """A dict: interfaces, inets [(iface, addr)] and inet6s [(iface, addr)] of
+    every address this device has, wifi {iface, addr, mask, broadcast,
+    ifindex}, vpn {iface, addr, peer} (LocalDevVPN), v6 (en0's link-local),
+    how it was found."""
     text, how = run_ifconfig()
     ifaces = parse_ifconfig(text) if text else []
-    info = {"how": how, "interfaces": ifaces, "wifi": None, "vpn": None, "v6": None, "route": route_address()}
+    info = {"how": how, "interfaces": ifaces, "wifi": None, "vpn": None, "v6": None, "route": route_address(),
+            "inets": [], "inet6s": []}
     for i in ifaces:
         for e in i["inet"]:
+            if not e["addr"].startswith("127."):
+                info["inets"].append((i["name"], e["addr"]))
             if _link_local(e["addr"]):
                 continue
-            if i["name"].startswith(("utun", "ipsec")):
-                if e["peer"] == VPN_PEER or e["addr"].startswith("10.7.0."):
-                    info["vpn"] = {"iface": i["name"], "addr": e["addr"], "peer": e["peer"] or VPN_PEER}
+            if _is_vpn(i["name"], e):
+                info["vpn"] = {"iface": i["name"], "addr": e["addr"], "peer": e["peer"] or VPN_PEER}
                 continue
-            if i["name"].startswith("pdp_ip") or i["name"] == "lo0":
+            if i["name"].startswith(("utun", "ipsec", "pdp_ip")) or i["name"] == "lo0":
                 continue
             if info["wifi"] is None or i["name"] == "en0":
                 mask = e["mask"] or "255.255.255.0"
                 info["wifi"] = {"iface": i["name"], "addr": e["addr"], "mask": mask,
                                 "broadcast": e["broadcast"] or _broadcast(e["addr"], mask)}
+        for a in i["inet6"]:
+            if a != "::1":
+                info["inet6s"].append((i["name"], a))
         if i["name"] == "en0" and info["v6"] is None:
             for a in i["inet6"]:
                 if a.lower().startswith("fe80"):

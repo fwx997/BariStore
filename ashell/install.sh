@@ -19,7 +19,7 @@ for base in "$LAB_DIR" "$HOME/Documents" "$PWD"; do
 done
 FILES="lab.py pairlab/__init__.py pairlab/tlv8.py pairlab/opack.py pairlab/siphash.py pairlab/crypto.py
 pairlab/srp.py pairlab/identity.py pairlab/pairing.py pairlab/mdns.py pairlab/netinfo.py pairlab/transports.py
-pairlab/dnssd.py pairlab/experiments.py pairlab/hls.py pairlab/display.py pairlab/core.py pairlab/server.py
+pairlab/dnssd.py pairlab/diag.py pairlab/controller.py pairlab/experiments.py pairlab/hls.py pairlab/display.py pairlab/core.py pairlab/server.py
 pairlab/ui.html"
 
 ok=1

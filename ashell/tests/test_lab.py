@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 
 os.environ["LAB_DATA"] = tempfile.mkdtemp(prefix="lab-test-")
 
-from pairlab import core, display, hls, identity, mdns, netinfo, server, transports  # noqa: E402
+from pairlab import controller, core, display, experiments, hls, identity, mdns, netinfo, pairing, server, transports  # noqa: E402
 import mock_device  # noqa: E402
 
 
@@ -160,7 +160,7 @@ class Transports(unittest.TestCase):
         self.assertIsNone(transports.build("uni-lo", ctx).available())
 
     def test_every_transport_can_be_built_and_probed_without_crashing(self):
-        for tid in transports.all_ids():
+        for tid in transports.all_ids(self.ctx):
             result = transports.build(tid, self.ctx).probe(0.3)
             self.assertIn("send", result, tid)
             self.assertIsInstance(result["send"], str, tid)
@@ -173,7 +173,7 @@ class Transports(unittest.TestCase):
 class Pairing(unittest.TestCase):
     def setUp(self):
         self.lab = core.Lab()
-        self.lab.board.channels.update(say=False, clipboard=False, terminal=False)
+        self.lab.board.channels.update(say=False, terminal=False)
         self.lab.ctx = transports.Context({"wifi": {"iface": "lo", "addr": "127.0.0.1", "mask": "255.0.0.0",
                                                    "broadcast": "127.255.255.255", "ifindex": 1},
                                            "vpn": None, "v6": None})
@@ -282,7 +282,7 @@ class Server(unittest.TestCase):
         self.assertIn(b"BariStore Pairing Lab", page)
         state = http(self.base, "/api/state")
         self.assertEqual({e["group"] for e in state["experiments"]},
-                         {"multicast", "broadcast", "unicast", "vpn", "system", "combined"})
+                         {"multicast", "broadcast", "unicast", "vpn", "reverse", "system", "combined"})
         self.assertIn("classic", state["shapes"])
 
     def test_post_needs_the_header_and_a_local_host(self):
@@ -310,17 +310,19 @@ class Server(unittest.TestCase):
 
     def test_probe_runs_in_the_background(self):
         self.assertTrue(http(self.base, "/api/probe", {})["ok"])
-        end = time.time() + 60
+        end = time.time() + 120
         while time.time() < end:
             s = http(self.base, "/api/state")
             if s["probe"] and not s["probe"]["running"]:
                 break
             time.sleep(0.2)
         ids = [r["id"] for r in s["probe"]["results"]]
-        self.assertEqual(ids, transports.all_ids())
+        self.assertEqual(ids, transports.all_ids(self.lab.ctx))
+        self.assertEqual(set(s["probe"]["diag"]), {"vpn", "device", "rx"})
+        self.assertTrue(all("cache" in r for r in s["probe"]["results"]))
 
     def test_test_code_and_channels(self):
-        http(self.base, "/api/display", {"channels": {"say": False, "clipboard": False, "terminal": False}})
+        http(self.base, "/api/display", {"channels": {"say": False, "terminal": False}})
         http(self.base, "/api/test-code", {"code": "123456"})
         b = http(self.base, "/api/state")["board"]
         self.assertEqual((b["state"], b["code"], b["tone"]), ("code", "123456", "code"))
@@ -329,7 +331,7 @@ class Server(unittest.TestCase):
         self.assertEqual(http(self.base, "/api/state")["board"]["state"], "idle")
 
     def test_live_video_over_http(self):
-        http(self.base, "/api/display", {"channels": {"say": False, "clipboard": False, "terminal": False}})
+        http(self.base, "/api/display", {"channels": {"say": False, "terminal": False}})
         self.lab.pip.stream = hls.Stream(self.lab.board.pip_lines)
         self.lab.pip.stream.start()
         try:
@@ -345,11 +347,130 @@ class Server(unittest.TestCase):
             self.lab.pip.stop()
 
 
+class Dial(unittest.TestCase):
+    """The other way round: our controller against a device's side (PairableHost
+    is the accessory, which is what the device is here)."""
+
+    def device(self, code):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        ident = identity.HostIdentity.generate()
+
+        def serve():
+            conn, _ = srv.accept()
+            try:
+                pairing.PairableHost(conn, ident, "Test iPhone").accept(lambda: code)
+            except Exception:
+                pass
+            conn.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return srv, ident
+
+    def test_controller_pairs_with_an_accessory(self):
+        srv, ident = self.device("246810")
+        mine = identity.HostIdentity.generate()
+        c = controller.Controller(mine, "Lab", lambda t: None)
+        c.connect(["127.0.0.1"], srv.getsockname()[1])
+        salt, b = c.start()
+        peer = c.finish("246810", salt, b)
+        self.assertEqual(peer.name, "Test iPhone")
+        self.assertEqual(peer.identifier, ident.identifier)
+        self.assertEqual(peer.public_key, ident.public_key())
+
+    def test_wrong_code(self):
+        srv, _ = self.device("246810")
+        c = controller.Controller(identity.HostIdentity.generate(), "Lab", lambda t: None)
+        c.connect(["127.0.0.1"], srv.getsockname()[1])
+        salt, b = c.start()
+        with self.assertRaises(controller.DialError):
+            c.finish("000000", salt, b)
+
+    def test_a_dial_run_waits_for_the_code_and_pairs(self):
+        lab = core.Lab()
+        lab.board.channels.update(say=False, terminal=False)
+        srv, _ = self.device("135790")
+        run = lab.start("dial", {"port": srv.getsockname()[1]})
+        end = time.time() + 15
+        while time.time() < end and run.status != "needs_pin":
+            time.sleep(0.05)
+        self.assertEqual(run.status, "needs_pin")
+        self.assertEqual(lab.board.state, "pin")
+        self.assertTrue(lab.submit_pin("135790"))
+        end = time.time() + 15
+        while time.time() < end and not run.paired:
+            time.sleep(0.05)
+        self.assertEqual(run.paired["name"], "Test iPhone")
+
+    def test_diag_device_services_reads_a_handshake(self):
+        srv, _ = self.device("111111")
+        from pairlab import diag
+        ctx = transports.Context({"wifi": {"iface": "lo", "addr": "127.0.0.1", "mask": "255.0.0.0",
+                                           "broadcast": "127.255.255.255", "ifindex": 1}, "vpn": None, "v6": None})
+        out = diag.device_services(ctx, ports=(srv.getsockname()[1],))
+        loop = [r for r in out["results"] if r["host"] == "127.0.0.1"][0]
+        self.assertTrue(loop.get("answered"), loop)
+        self.assertIn("allowsPairSetup", loop["result"])
+
+
+class Catalogue(unittest.TestCase):
+    def test_follows_the_devices_addresses(self):
+        info = {"wifi": {"iface": "en0", "addr": "192.168.1.127", "mask": "255.255.255.0",
+                         "broadcast": "192.168.1.255", "ifindex": 16},
+                "vpn": {"iface": "utun3", "addr": "10.7.1.1", "peer": "10.7.1.1"}, "v6": "fe80::1",
+                "inets": [("pdp_ip0", "10.158.20.15"), ("ipsec0", "192.0.0.6"), ("en0", "192.168.1.127"),
+                          ("utun3", "10.7.1.1")],
+                "inet6s": [("en0", "fe80::1%en0"), ("en0", "2a02:e0:b70f::99b"), ("pdp_ip0", "2a00:1880::298a")]}
+        ctx = transports.Context(info)
+        ids = transports.all_ids(ctx)
+        for want in ("uni4:pdp_ip0:10.158.20.15", "uni4:ipsec0:192.0.0.6", "vpn-self:10.7.1.1",
+                     "uni6:en0:2a02:e0:b70f::99b", "uni6:pdp_ip0:2a00:1880::298a", "uni6-lo", "mc4-pktinfo",
+                     "bc-subnet-connect", "bc-limited-boundif"):
+            self.assertIn(want, ids)
+        self.assertNotIn("uni4:en0:192.168.1.127", ids)
+        self.assertEqual(ctx.vpn_peer, "10.7.0.1")
+        e = experiments.catalogue(ctx)
+        self.assertEqual({x["group"] for x in e}, {g[0] for g in experiments.GROUPS})
+        shot = [x for x in e if x["id"] == "shotgun"][0]
+        self.assertEqual(shot["transports"][-1], "dnssd")
+
+    def test_netinfo_finds_a_tunnel_at_10_7_1_1(self):
+        text = ("utun3: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n\tinet 10.7.1.1 --> 10.7.1.2 netmask 0xffffff00\n"
+                "en0: flags=8863<UP,BROADCAST> mtu 1500\n\tinet 192.168.1.127 netmask 0xffffff00 broadcast 192.168.1.255\n")
+        orig = netinfo.run_ifconfig
+        netinfo.run_ifconfig = lambda: (text, "test")
+        try:
+            info = netinfo.discover()
+        finally:
+            netinfo.run_ifconfig = orig
+        self.assertEqual(info["vpn"], {"iface": "utun3", "addr": "10.7.1.1", "peer": "10.7.1.2"})
+        self.assertEqual(transports.Context(info).vpn_peer, "10.7.1.2")
+
+    def test_cache_probe_reports_what_the_system_resolves(self):
+        ctx = transports.Context({"wifi": {"iface": "lo", "addr": "127.0.0.1", "mask": "255.0.0.0",
+                                           "broadcast": "127.255.255.255", "ifindex": 1}, "vpn": None, "v6": None})
+        responder = FakeResponder()
+        responder.start()
+        orig = mdns.resolve
+        mdns.resolve = lambda host, timeout=2.5: (True, ["127.0.0.1"]) if host.startswith("bp-") else (False, "x")
+        try:
+            r = transports.build("uni-lo", ctx).probe(0.5)
+        finally:
+            mdns.resolve = orig
+            responder.stop = True
+        self.assertEqual((r["send"], r["cache_ok"]), ("ok", True))
+        self.assertIn("127.0.0.1", r["cache"])
+        # the announcement and its goodbye reached the responder
+        time.sleep(0.3)
+        self.assertTrue(any(mdns.parse(p)[2][0][4] == 0 for p in responder.heard))
+
+
 @unittest.skipUnless(shutil.which("ffprobe") and shutil.which("ffmpeg"), "no ffmpeg")
 class Video(unittest.TestCase):
     def test_ffmpeg_decodes_the_live_stream(self):
         board = display.Board(lambda line: None)
-        board.channels.update(say=False, clipboard=False, terminal=False)
+        board.channels.update(say=False, terminal=False)
         stream = hls.Stream(board.pip_lines)
         stream.start()
         try:
@@ -370,7 +491,7 @@ class Video(unittest.TestCase):
                                              "stream=codec_name,profile,width,height,codec_type", "-of", "csv=p=0", path],
                                             text=True)
             self.assertIn("h264,Constrained Baseline,video,320,176", probe)
-            self.assertIn("mp3", probe)
+            self.assertIn("aac", probe)
             errors = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"], capture_output=True,
                                     text=True).stderr
             self.assertEqual(errors.strip(), "")

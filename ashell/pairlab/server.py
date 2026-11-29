@@ -82,8 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/results.json":
                 return self._send(200, json.dumps(lab.results, indent=1), "application/json",
                                   {"Content-Disposition": "attachment; filename=baristore-lab-results.json"})
-            if path == "/api/log.txt":
-                return self._send(200, "\n".join(lab.log.tail(300)), "text/plain; charset=utf-8")
+            if path in ("/api/log.txt", "/api/report.txt"):
+                return self._send(200, lab.report(), "text/plain; charset=utf-8")
             if path.startswith("/pip/"):
                 return self._pip(path[5:])
         except Exception as e:  # a page must never crash the lab
@@ -94,18 +94,22 @@ class Handler(BaseHTTPRequestHandler):
         stream = self.server.lab.pip.stream
         if stream is None:
             return self._send(404, "no stream", "text/plain")
+        agent = self.headers.get("User-Agent")
         if name in ("live.m3u8", "master.m3u8"):
             if name == "master.m3u8":
                 from . import hls
                 text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=%dx%d\nlive.m3u8\n" % (hls.W, hls.H)
             else:
                 text = stream.playlist()
+            self.server.lab.pip.note_request(name, agent, 200)
             return self._send(200, text, "application/vnd.apple.mpegurl")
         m = re.fullmatch(r"seg(\d+)\.ts", name)
         if m:
             data = stream.segment(int(m.group(1)))
             if data is not None:
+                self.server.lab.pip.note_request(name, agent, 200)
                 return self._send(200, data, "video/MP2T")
+        self.server.lab.pip.note_request(name, agent, 404)
         self._send(404, "no such segment", "text/plain")
 
     # -- POST -------------------------------------------------------------------
@@ -140,7 +144,13 @@ class Handler(BaseHTTPRequestHandler):
                     for k in lab.board.channels:
                         if k in (body.get("channels") or {}):
                             lab.board.channels[k] = bool(body["channels"][k])
+                    if body.get("pip_mode") in ("web", "http", "file", "off"):
+                        lab.board.pip_mode = body["pip_mode"]
+                    if "pip_audio" in body:
+                        lab.board.pip_audio = bool(body["pip_audio"])
                 return self._json({"ok": True})
+            if path == "/api/pin":
+                return self._json({"ok": lab.submit_pin(str(body.get("pin", "")))})
             if path == "/api/test-code":
                 if body.get("clear"):
                     lab.board.set("idle")
@@ -151,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("action") == "stop":
                     lab.pip.stop()
                     return self._json({"ok": True})
-                played = lab.pip.start(self.server.port, body.get("mode", "http"), bool(body.get("audio", True)))
+                played = lab.pip.start(self.server.port, body.get("mode", "http"), lab.board.pip_audio)
                 return self._json({"ok": True, "played": played})
             if path == "/api/quit":
                 self.server.quit.set()

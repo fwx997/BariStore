@@ -32,6 +32,7 @@ def main():
     args = ap.parse_args()
     lab = core.Lab()
     srv = server.Server(lab, args.port)
+    lab.server_port = srv.port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/" % srv.port
     print("BariStore Pairing Lab %s" % VERSION)
@@ -40,6 +41,7 @@ def main():
     print("Ctrl-C or Quit on the page ends it.")
     sys.stdout.flush()
     open_page(url, args.browser)
+    lab.probe()
     try:
         while not srv.quit.is_set():
             time.sleep(0.3)

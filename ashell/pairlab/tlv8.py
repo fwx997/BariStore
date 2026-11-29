@@ -1,6 +1,7 @@
 """TLV8 as Apple's pair-setup uses it: one byte type, one byte length, values
 over 255 bytes split into fragments of the same type (joined when decoding)."""
 
+METHOD = 0
 IDENTIFIER = 1
 SALT = 2
 PUBLIC_KEY = 3

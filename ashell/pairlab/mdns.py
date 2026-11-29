@@ -151,3 +151,25 @@ def describe(p):
     parts = ["%s %s" % (TYPE_NAMES.get(t, t), n) for n, t, _ in questions]
     parts += ["%s %s" % (TYPE_NAMES.get(r[2], r[2]), r[1]) for r in records]
     return ("response" if flags & 0x8000 else "query") + ": " + "; ".join(parts[:6])
+
+
+def resolve(host, timeout=2.5):
+    """Asks the system to resolve `host` (a .local name): mDNSResponder
+    answers from its cache when an announcement of ours was taken into it,
+    else it multicasts a question nobody answers. (True, [addresses]) or
+    (False, why)."""
+    import threading
+    out = {}
+
+    def work():
+        try:
+            out["addrs"] = sorted({r[4][0] for r in socket.getaddrinfo(host, None, socket.AF_INET)})
+        except OSError as e:
+            out["error"] = str(e)
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(timeout)
+    if out.get("addrs"):
+        return True, out["addrs"]
+    return False, out.get("error") or "no answer in %.1f s" % timeout

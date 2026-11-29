@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from . import VERSION, crypto, display, experiments, identity, mdns, netinfo, pairing, transports
+from . import VERSION, controller, crypto, diag, display, experiments, identity, mdns, netinfo, pairing, transports
 
 DISPLAY_NAME_DEFAULT = "BariStore"
 DEFAULTS = {"shape": "classic", "addr": "auto", "custom_addr": "", "interval": 5, "name": DISPLAY_NAME_DEFAULT,
@@ -101,6 +101,11 @@ class Run:
         self.announcement = None
         self.rounds = 0
         self.ended = None
+        self.cache = None
+        self._cache_busy = False
+        self._cache_due = 0.0
+        self.pin = None
+        self.pin_event = threading.Event()
 
     # -- events ---------------------------------------------------------------
 
@@ -128,6 +133,12 @@ class Run:
     def start(self):
         lab, o = self.lab, self.options
         self.identity = identity.HostIdentity.load_or_create(os.path.join(lab.dir, "host.plist"))
+        if self.exp.get("mode") == "dial":
+            self.status = "dialling"
+            lab.board.set("waiting", text="dial")
+            self.thread = threading.Thread(target=self._dial, daemon=True)
+            self.thread.start()
+            return
         self.listener = self._listen(int(o["port"] or 0))
         self.port = self.listener.getsockname()[1]
         for tid in self.exp["transports"]:
@@ -212,6 +223,11 @@ class Run:
                     self._announce()
                     quick += 1
                     due = now + (0.4 if quick < 3 else interval)
+                if (self.transports and quick >= 3 and not self._cache_busy and now >= self._cache_due
+                        and self.announcement.addresses):
+                    self._cache_busy = True
+                    self._cache_due = now + 8
+                    threading.Thread(target=self._check_cache, daemon=True).start()
                 for t in self.transports:
                     try:
                         heard = t.poll(self.announcement, self.options["shape"], 0.0)
@@ -240,6 +256,52 @@ class Run:
                     threading.Thread(target=self._session, args=(conn, addr, self.connections), daemon=True).start()
         finally:
             self._close()
+
+    def _dial(self):
+        """The other way round: connect to the device's pairing service and
+        pair as the controller. The code it asks for comes through the page."""
+        lab, o = self.lab, self.options
+        ctx = lab.ctx
+        port = int(o["port"] or 49152)
+        hosts = [ctx.vpn_peer, "10.7.0.1", ctx.ip, "127.0.0.1"]
+        hosts = [h for h in dict.fromkeys(hosts) if h]
+        c = controller.Controller(self.identity, o["name"], lambda t: self.event("pair", t))
+        try:
+            c.connect(hosts, port)
+            salt, big_b = c.start()
+            self.status = "needs_pin"
+            lab.board.set("pin")
+            self.event("code", "the device asks for a code: type the one it shows below")
+            if not self.pin_event.wait(300):
+                raise controller.DialError("no code typed within 5 minutes")
+            if self.stop_flag.is_set():
+                raise controller.DialError("stopped")
+            self.status = "dialling"
+            peer = c.finish(self.pin, salt, big_b)
+            self._paired(peer)
+        except controller.DialError as e:
+            self.event("err", str(e))
+            lab.board.set("failed", text="dial")
+        except (OSError, ValueError) as e:
+            self.event("err", "dial: %s" % e)
+            lab.board.set("failed", text="dial")
+        finally:
+            c.close()
+            if not self.paired:
+                self.status = "stopped"
+            self.ended = time.time()
+            lab.finish(self)
+
+    def _check_cache(self):
+        """Resolves our made-up host name: an answer means mDNSResponder took
+        the announcement into its cache (mdns.resolve)."""
+        host = self.announcement.host
+        ok, detail = mdns.resolve(host, 2.5)
+        text = ("resolved to %s" % ", ".join(detail)) if ok else "not resolved: %s" % detail
+        if self.cache is None or self.cache["ok"] != ok:
+            self.event("ok" if ok else "warn", "mDNSResponder cache: %s %s" % (host, text))
+        self.cache = {"ok": ok, "detail": text, "at": time.time()}
+        self._cache_busy = False
 
     def _issue_code(self, ahead=False):
         self.code = new_code()
@@ -314,6 +376,7 @@ class Run:
 
     def stop(self):
         self.stop_flag.set()
+        self.pin_event.set()
         if self.thread:
             self.thread.join(5)
 
@@ -325,6 +388,7 @@ class Run:
                 "addresses": self.announcement.addresses if self.announcement else [],
                 "connections": self.connections, "device_from": sorted(set(self.device_from)),
                 "paired": self.paired, "code": self.code, "verdict": self.verdict, "note": self.note,
+                "cache": self.cache, "needs_pin": self.status == "needs_pin",
                 "transports": [{"id": t.id, "title": t.title, "target": t.target(), "opened": t.opened,
                                 **t.stats.as_dict()} for t in self.transports],
                 "events": self.events[-60:]}
@@ -342,6 +406,7 @@ class Lab:
         self.run = None
         self.probing = False
         self.probes = None
+        self.server_port = 0
         self.results = self._load_results()
         self.info = {}
         self.ctx = None
@@ -360,14 +425,22 @@ class Lab:
     def net_summary(self):
         i = self.info
         return {"wifi": i.get("wifi"), "vpn": i.get("vpn"), "v6": i.get("v6"), "route": i.get("route"),
-                "how": i.get("how"), "interfaces": [{"name": x["name"], "inet": [e["addr"] for e in x["inet"]],
-                                                       "inet6": x["inet6"][:2]} for x in i.get("interfaces", [])]}
+                "how": i.get("how"), "interfaces": [{"name": x["name"], "inet": [
+                    e["addr"] + (" -> " + e["peer"] if e["peer"] else "") for e in x["inet"]],
+                    "inet6": x["inet6"][:3]} for x in i.get("interfaces", []) if x["inet"] or x["inet6"]]}
 
     # -- experiments ------------------------------------------------------------
 
+    def _probe_by_id(self):
+        out = {}
+        for r in (self.probes or {}).get("results", []):
+            out[r["id"]] = r
+        return out
+
     def catalogue(self):
+        probed = self._probe_by_id()
         out = []
-        for e in experiments.catalogue():
+        for e in experiments.catalogue(self.ctx):
             reasons = []
             usable = 0
             for tid in e["transports"]:
@@ -380,19 +453,23 @@ class Lab:
             item["usable"] = usable if e["transports"] else 1
             item["unavailable"] = "; ".join(reasons) if e["transports"] and not usable else ""
             item["partial"] = "; ".join(reasons) if e["transports"] and usable else ""
+            p = probed.get(e["id"]) if len(e["transports"]) == 1 else None
+            item["probe"] = p
+            item["through"] = bool(p and (p.get("replies") or p.get("cache_ok")))
             out.append(item)
         return out
 
     def start(self, experiment_id, options):
         with self.lock:
-            if self.run and self.run.status in ("starting", "announcing", "listening", "connected"):
+            if self.run and self.run.status in ("starting", "announcing", "listening", "connected", "dialling",
+                                                "needs_pin"):
                 self.run.stop()
             o = dict(DEFAULTS)
             o.update({k: v for k, v in (options or {}).items() if k in DEFAULTS})
             if o["shape"] not in mdns.SHAPES:
                 o["shape"] = "classic"
             self.ctx = transports.Context(self.info, o["ip"] or None)
-            run = Run(self, experiments.get(experiment_id), o)
+            run = Run(self, experiments.get(self.ctx, experiment_id), o)
             self.run = run
             try:
                 run.start()
@@ -400,13 +477,32 @@ class Lab:
                 run.event("err", str(e))
                 run.status = "stopped"
                 run.ended = time.time()
+            self._auto_pip()
             return run
+
+    def _auto_pip(self):
+        """Every run starts the live video when `play` is the chosen
+        Picture in Picture (the web one starts from the tap on Start): it
+        shows the code the moment it is made and keeps a-Shell running behind
+        Settings."""
+        mode = self.board.pip_mode
+        if mode in ("http", "file") and not self.pip.running() and self.server_port:
+            threading.Thread(target=self.pip.start, args=(self.server_port, mode, self.board.pip_audio),
+                             daemon=True).start()
 
     def stop(self):
         with self.lock:
             if self.run:
                 self.run.stop()
                 self.board.set("idle")
+
+    def submit_pin(self, pin):
+        with self.lock:
+            if self.run and self.run.status == "needs_pin" and pin.strip():
+                self.run.pin = pin.strip()
+                self.run.pin_event.set()
+                return True
+        return False
 
     def finish(self, run):
         self._save(run)
@@ -435,24 +531,58 @@ class Lab:
         threading.Thread(target=self._probe, daemon=True).start()
         return True
 
-    def _probe(self):
-        results = []
-        self.probes = {"running": True, "results": results, "started": time.time()}
+    def _probe_one(self, tid, ctx):
+        t = transports.build(tid, ctx)
         try:
-            for tid in transports.all_ids():
-                t = transports.build(tid, self.ctx)
+            r = t.probe()
+        except Exception as e:
+            r = {"id": tid, "title": t.title, "target": t.target(), "send": "error: %s" % e, "replies": 0,
+                 "echo": 0, "reply": "", "ms": None, "cache": "", "cache_ok": None}
+        self.log("probe %s: %s; answered %s; cache %s" % (tid, r["send"], r["replies"] or "no", r["cache"] or "-"))
+        return r
+
+    def _probe(self):
+        """Every transport at once (a few at a time), then the measurements
+        that are not announcements."""
+        ctx = self.ctx
+        ids = transports.all_ids(ctx)
+        results = {}
+        self.probes = {"running": True, "results": [], "diag": {}, "started": time.time(), "total": len(ids)}
+
+        def work(tid):
+            results[tid] = self._probe_one(tid, ctx)
+            self.probes["results"] = [results[i] for i in ids if i in results]
+
+        try:
+            queue = list(ids)
+            lock = threading.Lock()
+
+            def worker():
+                while True:
+                    with lock:
+                        if not queue:
+                            return
+                        tid = queue.pop(0)
+                    work(tid)
+
+            threads = [threading.Thread(target=worker, daemon=True) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            for name, fn in (("vpn", lambda: diag.vpn(ctx)), ("device", lambda: diag.device_services(ctx)),
+                             ("rx", lambda: diag.multicast_receive(ctx))):
                 try:
-                    results.append(t.probe())
+                    self.probes["diag"][name] = fn()
                 except Exception as e:
-                    results.append({"id": tid, "title": t.title, "target": t.target(), "send": "error: %s" % e,
-                                    "replies": 0, "echo": 0, "reply": "", "ms": None})
-                self.log("probe %s: %s" % (tid, results[-1]["send"]))
+                    self.probes["diag"][name] = {"id": name, "error": str(e)}
+                self.log("diag %s: %s" % (name, json.dumps(self.probes["diag"][name])[:300]))
         finally:
-            self.probes = {"running": False, "results": results, "started": self.probes["started"],
-                           "ended": time.time()}
+            self.probes["running"] = False
+            self.probes["ended"] = time.time()
             self.probing = False
-            self._append({"type": "probe", "ts": time.time(), "env": self.env, "net": self.net_summary(),
-                          "results": results})
+            self._append({"type": "probe", "ts": time.time(), "net": self.net_brief(),
+                          "results": self.probes["results"], "diag": self.probes["diag"]})
 
     # -- results ------------------------------------------------------------------
 
@@ -488,9 +618,14 @@ class Lab:
         except OSError:
             pass
 
+    def net_brief(self):
+        w, v = self.info.get("wifi") or {}, self.info.get("vpn") or {}
+        return {"wifi": w.get("addr"), "iface": w.get("iface"), "vpn": "%s %s -> %s" % (
+            v.get("iface"), v.get("addr"), v.get("peer")) if v else None, "v6": self.info.get("v6")}
+
     def _save(self, run, replace=False):
         entry = run.summary()
-        entry.update({"type": "run", "ts": time.time(), "env": self.env, "net": self.net_summary()})
+        entry.update({"type": "run", "ts": time.time(), "net": self.net_brief()})
         entry["events"] = entry["events"][-30:]
         for i, r in enumerate(self.results):
             if r.get("id") == run.id and r.get("type") == "run":
@@ -498,6 +633,38 @@ class Lab:
                 self._rewrite()
                 return
         self._append(entry)
+
+    def report(self):
+        """Everything worth sending back, as text: the device, the network,
+        the last probe, the runs and the log."""
+        lines = ["BariStore Pairing Lab %s" % VERSION, "", "ENVIRONMENT", json.dumps(self.env), "",
+                 "NETWORK", json.dumps(self.net_summary(), indent=1), ""]
+        probe = self.probes
+        if probe:
+            lines.append("LAST PROBE")
+            for r in probe.get("results", []):
+                lines.append("  %-26s send: %s | answered: %s%s | echo %s | cache: %s" % (
+                    r["id"], r["send"], r["replies"], (" (" + r["reply"] + ")") if r["reply"] else "",
+                    r["echo"], r.get("cache") or "-"))
+            for name, d in (probe.get("diag") or {}).items():
+                lines.append("  %s: %s" % (name, json.dumps(d)))
+            lines.append("")
+        lines.append("RUNS")
+        for r in self.results:
+            if r.get("type") != "run":
+                continue
+            lines.append("- %s %s | %s | verdict %s | connections %s | paired %s | cache %s" % (
+                r["id"], r["experiment"], r["status"], r.get("verdict"), r["connections"], bool(r["paired"]),
+                (r.get("cache") or {}).get("detail", "-")))
+            for t in r.get("transports", []):
+                lines.append("    %s: sent %s failed %s %s %s" % (t["id"], t["sent"], t["failed"], t["last_error"],
+                                                                t["rx_last"]))
+            for e in r.get("events", [])[-8:]:
+                lines.append("    %ss %s" % (e["t"], e["text"]))
+        lines += ["", "PIP", json.dumps({"mode": self.board.pip_mode, "requests": self.pip.requests,
+                                          "counts": self.pip.counts, "played": self.pip.played}), "",
+                  "LOG"] + self.log.tail(200)
+        return "\n".join(lines)
 
     # -- state ----------------------------------------------------------------------
 
@@ -508,6 +675,6 @@ class Lab:
                 "shapes": mdns.SHAPES, "defaults": DEFAULTS, "run": run, "probe": self.probes,
                 "probing": self.probing, "board": self.board.snapshot(),
                 "pip": {"running": self.pip.running(), "played": self.pip.played, "mode": self.pip.mode,
-                        "served": self.pip.stream.served if self.pip.stream else 0},
+                        "counts": self.pip.counts, "requests": self.pip.requests},
                 "results": self.results[-40:], "log": self.log.tail(100), "data_dir": self.dir,
                 "has_pairing": os.path.exists(os.path.join(self.dir, "pairing.plist"))}

@@ -227,10 +227,11 @@ def idr(planes, idr_id):
 
 VIDEO_PID, AUDIO_PID, PMT_PID = 0x100, 0x101, 0x1000
 
-# One silent MPEG-1 layer 3 frame: 44.1 kHz, 128 kbit/s, stereo, no padding;
-# a zero side info and main data decode as silence.
-MP3_FRAME = bytes((0xFF, 0xFB, 0x90, 0x00)) + bytes(417 - 4)
-MP3_FRAME_PTS = 1152 * 90000 / 44100
+# One silent AAC-LC frame (44.1 kHz, stereo) as ADTS: the body is what
+# ffmpeg's encoder makes of silence (every frame after the first is these six
+# bytes).
+AAC_FRAME = bytes.fromhex("fff1508001bffc") + bytes.fromhex("211004608c1c")
+AUDIO_FRAME_PTS = 1024 * 90000 / 44100
 
 
 def _crc32(data):
@@ -251,7 +252,7 @@ PAT = _section(0x00, (1).to_bytes(2, "big") + b"\xc1\x00\x00" + (1).to_bytes(2, 
                + (0xE000 | PMT_PID).to_bytes(2, "big"))
 PMT = _section(0x02, (1).to_bytes(2, "big") + b"\xc1\x00\x00" + (0xE000 | VIDEO_PID).to_bytes(2, "big")
                + b"\xf0\x00" + b"\x1b" + (0xE000 | VIDEO_PID).to_bytes(2, "big") + b"\xf0\x00"
-               + b"\x03" + (0xE000 | AUDIO_PID).to_bytes(2, "big") + b"\xf0\x00")
+               + b"\x0f" + (0xE000 | AUDIO_PID).to_bytes(2, "big") + b"\xf0\x00")
 
 
 def _pts(ts, marker):
@@ -301,7 +302,7 @@ class Mux:
         return bytes(out)
 
     def segment(self, frames, audio):
-        """frames: [(pts, access unit)], audio: [(pts, mp3 frame)] -> TS bytes."""
+        """frames: [(pts, access unit)], audio: [(pts, AAC frame)] -> TS bytes."""
         out = bytearray()
         out += self._packets(0, PAT)
         out += self._packets(PMT_PID, PMT)
@@ -351,9 +352,9 @@ class Stream:
             frames.append((t0 + int(f * 90000 / FPS), idr(planes, self.idr_id)))
         audio = []
         if self.audio:
-            n = math.ceil(t0 / MP3_FRAME_PTS)
-            while n * MP3_FRAME_PTS < t0 + SEGMENT * 90000:
-                audio.append((int(n * MP3_FRAME_PTS), MP3_FRAME))
+            n = math.ceil(t0 / AUDIO_FRAME_PTS)
+            while n * AUDIO_FRAME_PTS < t0 + SEGMENT * 90000:
+                audio.append((int(n * AUDIO_FRAME_PTS), AAC_FRAME))
                 n += 1
         data = self.mux.segment(frames, audio)
         with self.lock:

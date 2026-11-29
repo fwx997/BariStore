@@ -12,7 +12,7 @@ import socket
 import time
 
 from . import mdns
-from .transports import Stats, Transport
+from .transports import Transport, _empty_probe
 
 ERRORS = {
     0: "no error", -65537: "Unknown", -65538: "NoSuchName", -65539: "NoMemory", -65540: "BadParam",
@@ -39,6 +39,7 @@ def _lib():
 
 class DnsSd(Transport):
     id = "dnssd"
+    group = "system"
     title = "System Bonjour (DNSServiceRegister)"
     summary = ("Asks mDNSResponder to publish the service itself, through ctypes. No datagram of ours is involved; "
                "iOS refuses it (PolicyDenied) unless the app lists the service type in NSBonjourServices.")
@@ -134,9 +135,8 @@ class DnsSd(Transport):
             self._process(max(timeout, 0.01))
         return []
 
-    def probe(self, timeout=1.5):
-        result = {"id": self.id, "title": self.title, "target": self.target(), "send": None,
-                  "replies": 0, "echo": 0, "reply": "", "ms": None}
+    def probe(self, timeout=1.4):
+        result = _empty_probe(self)
         why = self.available()
         if why:
             result["send"] = "n/a: " + why
