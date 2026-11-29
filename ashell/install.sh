@@ -1,7 +1,7 @@
 #!/bin/sh
 # BariStore Pairing Lab for a-Shell:
 #   curl -fsSL https://raw.githubusercontent.com/barismd/BariStore/backup/ashell/install.sh | sh
-# Downloads the lab into Documents/baristore-lab, adds the `baristore-lab` alias to
+# Downloads the lab into Documents/BariStore, adds the `baristore-lab` alias to
 # Documents/.profile and starts it. Run the line again to update.
 # (a-Shell's `sh` without -c is dash, so a piped script runs as it is.
 # No `exit` here: in a-Shell it could close the window.)
@@ -13,8 +13,8 @@ BASE="${LAB_BASE:-https://raw.githubusercontent.com/barismd/BariStore/backup/ash
 DIR=""
 for base in "$LAB_DIR" "$HOME/Documents" "$PWD"; do
   [ -n "$base" ] || continue
-  if [ -z "$DIR" ] && mkdir -p "$base/baristore-lab/pairlab" "$base/baristore-lab/data" 2>/dev/null; then
-    DIR="$base/baristore-lab"
+  if [ -z "$DIR" ] && mkdir -p "$base/BariStore/pairlab" "$base/BariStore/data" 2>/dev/null; then
+    DIR="$base/BariStore"
   fi
 done
 FILES="lab.py pairlab/__init__.py pairlab/tlv8.py pairlab/opack.py pairlab/siphash.py pairlab/crypto.py

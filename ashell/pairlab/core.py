@@ -24,7 +24,7 @@ def data_dir():
     if os.environ.get("LAB_DATA"):
         return os.environ["LAB_DATA"]
     here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-    for d in (here, os.path.join(os.path.expanduser("~"), "Documents", "baristore-lab", "data")):
+    for d in (here, os.path.join(os.path.expanduser("~"), "Documents", "BariStore", "data")):
         try:
             os.makedirs(d, exist_ok=True)
             return d

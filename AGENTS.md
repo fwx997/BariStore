@@ -387,7 +387,7 @@ permitted`): the lab installs into Documents and keeps its data next to itself.
   or ahead. The Probe tab sends a question mDNSResponder answers through
   each transport and shows which reach it, with iOS's error where not.
   Results (runs with the owner's Yes/No, probes) are in
-  `Documents/baristore-lab/data/results.jsonl`, copyable from the page.
+  `Documents/BariStore/data/results.jsonl`, copyable from the page.
 - The code (owner: a-Shell cannot notify, so Picture in Picture "canlı
   yayın", written the moment it is made): `display.py` channels, each
   switchable: a live video that `play` shows (`hls.py`: H.264 IDR pictures of
