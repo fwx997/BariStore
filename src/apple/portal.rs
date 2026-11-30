@@ -381,6 +381,17 @@ fn load_key() -> Option<RsaPrivateKey> {
     RsaPrivateKey::from_pkcs8_der(&std::fs::read(state::path("signing-key.der")).ok()?).ok()
 }
 
+/// Find a certificate already held by BariStore in this Apple developer team.
+pub fn saved_certificate(certs: &[Dictionary]) -> Option<DevCert> {
+    let key = load_key()?;
+    let public = key.to_public_key().to_pkcs1_der().ok()?;
+    certs.iter().find_map(|row| {
+        let der = row.get("certContent")?.as_data()?;
+        spki_matches(der::cert_info(der).ok()?.spki, public.as_bytes())
+            .then(|| DevCert::listed(row, der, key.clone()))
+    })
+}
+
 fn load_or_create_key() -> Result<RsaPrivateKey, String> {
     if let Some(key) = load_key() {
         return Ok(key);

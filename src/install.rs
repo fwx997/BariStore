@@ -236,7 +236,7 @@ pub struct Context<'a> {
     pub team: &'a Team,
     pub udid: &'a str,
     pub device_name: &'a str,
-    pub session: &'a Session,
+    pub session: Option<&'a Session>,
     pub ask: &'a Asker,
     pub reuse: Reuse,
     /// On a refresh: the app's identifier and its bundles' identifiers.
@@ -445,7 +445,11 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     };
     let needed = shared.is_none();
     let ask_apple = async {
-        if needed { Some(self::shared(&portal, team, ctx.udid, ctx.device_name, ctx.session, ctx.ask).await) } else { None }
+        if !needed { return None; }
+        let Some(session) = ctx.session else {
+            return Some(Err("缺少已验证的设备连接。".into()));
+        };
+        Some(self::shared(&portal, team, ctx.udid, ctx.device_name, session, ctx.ask).await)
     };
     let (read, asked) = tokio::join!(read, ask_apple);
     if let Some(asked) = asked {

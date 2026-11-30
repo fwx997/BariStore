@@ -9,6 +9,7 @@ mod install;
 mod log;
 mod minis;
 mod pairing;
+mod recovery;
 mod sign;
 mod siphash;
 mod srp;
@@ -19,10 +20,21 @@ mod update;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: baristore            open the store
-       baristore update     install the newest BariStore
-       baristore log        print the log (as Options › Log)
-       baristore --version";
+const USAGE: &str = "BariStore · Open Minis
+  baristore                    打开商店
+  baristore --ipa 文件.ipa      安装三合一
+  baristore log                查看日志
+  baristore update             更新 BariStore
+  baristore --version          查看版本
+
+三合一安装选项
+  --home 目录                  现有安装器的数据目录
+  --pairing-file 文件           使用自己的配对记录
+  --apple-id 邮箱               选择签名账号
+  --certificate 文件.p12        导入已有的签名证书
+  --certificate-password-file 文件  从文件读取证书密码
+  --web / --terminal           使用安装网页或终端
+  --check-package              检查三合一 IPA 后退出";
 
 /// Set for the store's server process: "<port> <token>" to serve on.
 const SERVE: &str = "BARISTORE_SERVE";
@@ -60,6 +72,9 @@ fn main() -> ExitCode {
 }
 
 async fn run(args: Vec<String>) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--ipa") {
+        return recovery::run(recovery::Args::parse(&args)?).await;
+    }
     match args.first().map(String::as_str) {
         None => serve().await,
         Some("update") => {
@@ -97,10 +112,11 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         }
         #[cfg(debug_assertions)]
         Some("dev") => dev(&args[1..]).await,
-        _ => {
+        Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
             Ok(())
         }
+        _ => Err(format!("无法识别的参数。\n{USAGE}")),
     }
 }
 
@@ -421,6 +437,7 @@ fn supervise() -> ExitCode {
 /// The store's server (the supervisor's child): serves the page at the
 /// address it was given until Options › Quit or an update ends it.
 async fn serve() -> Result<(), String> {
+    let _lock = recovery::profile_lock()?;
     let spec = std::env::var(SERVE).map_err(|_| "not started by baristore".to_string())?;
     let (port, token) = spec.split_once(' ').ok_or("bad BARISTORE_SERVE")?;
     let port: u16 = port.parse().map_err(|_| "bad port")?;

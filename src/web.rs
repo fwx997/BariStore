@@ -16,6 +16,7 @@ use crate::install::Options;
 use crate::logf;
 
 const PAGE: &str = include_str!("../ui/index.html");
+const RECOVERY_PAGE: &str = include_str!("../ui/recovery.html");
 const LOGO: &[u8] = include_bytes!("../assets/baristore.svg");
 
 /// Serves the page on 127.0.0.1:`port` under /`token`/ (both chosen by the
@@ -182,6 +183,9 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
     let Some(route) = path.strip_prefix(prefix) else {
         return respond(&mut stream, "404 Not Found", "text/plain", b"").await;
     };
+    if crate::recovery::active() && !matches!(route, "/" | "" | "/logo.svg" | "/api/ping" | "/api/state" | "/api/action") {
+        return respond(&mut stream, "404 Not Found", "text/plain", b"").await;
+    }
     if method == "POST" && route.starts_with("/api/upload-icon") {
         // A picture for an app's icon (the page sends it square, 512 px).
         if length > 4 << 20 {
@@ -228,7 +232,10 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
                 Err(_) => respond(&mut stream, "404 Not Found", "text/plain", b"").await,
             }
         }
-        ("GET", "/") | ("GET", "") => respond(&mut stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()).await,
+        ("GET", "/") | ("GET", "") => {
+            let page = if crate::recovery::active() { RECOVERY_PAGE } else { PAGE };
+            respond(&mut stream, "200 OK", "text/html; charset=utf-8", page.as_bytes()).await
+        }
         ("GET", "/logo.svg") => respond(&mut stream, "200 OK", "image/svg+xml", LOGO).await,
         // The supervisor's check that this server still answers.
         ("GET", "/api/ping") => {
@@ -502,6 +509,14 @@ async fn action(app: &App, r: &Json) -> Json {
     let name = s(r, "action");
     let ok = |msg: &str| json!({"ok": true, "message": msg});
     let fail = |msg: String| json!({"ok": false, "message": msg});
+    if crate::recovery::active() {
+        match name.as_str() {
+            "answer" => {}
+            "close" => { crate::recovery::STOP.notify_one(); return ok(""); }
+            "seen" => { crate::recovery::SEEN.notify_one(); return ok(""); }
+            _ => return fail("当前为三合一安装会话。".into()),
+        }
+    }
     if name != "answer" {
         logf!("page: {name}");
     }

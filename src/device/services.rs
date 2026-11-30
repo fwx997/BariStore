@@ -169,6 +169,20 @@ impl Afc {
         self.op(OP_REMOVE, &Self::path(path), &[]).await.map(|_| ())
     }
 
+    pub async fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let mut paths = Self::path(from);
+        paths.extend(Self::path(to));
+        self.op(0x18, &paths, &[]).await.map(|_| ())
+    }
+
+    pub async fn exists(&mut self, path: &str) -> Result<bool, String> {
+        match self.op(0x0A, &Self::path(path), &[]).await {
+            Ok(_) => Ok(true),
+            Err(e) if e == "AFC error 8 (operation 0xA)" => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn fopen(&mut self, path: &str, mode: u64) -> Result<u64, String> {
         let mut payload = mode.to_le_bytes().to_vec();
         payload.extend_from_slice(&Self::path(path));

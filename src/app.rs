@@ -13,6 +13,9 @@ use crate::install::{self, Installed, Options};
 use crate::pairing::flow;
 use crate::{logf, minis, state, store};
 
+mod recovery_install;
+mod recovery_handoff;
+
 #[derive(Clone, Default, Serialize)]
 pub struct Task {
     pub title: String,
@@ -164,6 +167,7 @@ impl App {
 
     pub fn step(&self, text: impl Into<String>) {
         let text = text.into();
+        if crate::recovery::terminal() { println!("{text}"); }
         logf!("task: {text}");
         self.set_task(|t| { t.step = text; t.progress = None; });
     }
@@ -175,6 +179,9 @@ impl App {
 
     /// Shows a question on the page and waits for the answer (None: cancelled).
     pub async fn ask(&self, kind: &str, title: &str, message: &str, options: &[&str]) -> Option<String> {
+        if crate::recovery::terminal() {
+            return tokio::task::block_in_place(|| crate::recovery::ask_terminal(kind, title, message, options));
+        }
         let (tx, rx) = oneshot::channel();
         {
             let mut i = self.inner.lock().unwrap();
@@ -335,6 +342,7 @@ impl App {
                         });
                     }
                     flow::Event::Code { code, attempt, notification } => {
+                        if crate::recovery::terminal() { println!("在系统设置中输入配对码 {code}"); }
                         app.inner.lock().unwrap().pairing_code = code;
                         let new = if attempt == 1 { "the code" } else { "the new code" };
                         app.step(if notification { format!("Type {new} from the notification in Settings") }
@@ -727,7 +735,7 @@ impl App {
         let previous = (!entry.bundle_id.is_empty()).then(|| (entry.bundle_id.clone(), entry.ids.clone()));
         let ctx = install::Context {
             gs: &job.apple.0, account: &job.apple.1, team: &job.team, udid: &job.udid, device_name: &job.device_name,
-            session: &job.session, ask: ask.as_ref(), reuse,
+            session: Some(&job.session), ask: ask.as_ref(), reuse,
             previous: previous.as_ref().map(|(id, ids)| (id.as_str(), ids)),
         };
         let (app, app2) = (self.clone(), self.clone());

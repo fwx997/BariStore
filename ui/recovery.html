@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark"><title>BariStore · 三合一安装</title>
+<style>
+:root{font:17px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#17202a;background:#f2f3f7;--surface:#fff;--muted:#55606e;--line:#d7dce2;--tint:#1456ad}*{box-sizing:border-box}
+body{margin:0}main{max-width:38rem;margin:auto;padding:max(22px,env(safe-area-inset-top)) 18px 32px}
+header{display:flex;align-items:center;gap:.7rem}header img{width:38px;height:38px}h1{font-size:1.45rem;margin:0}
+section{background:var(--surface);border-radius:14px;padding:1.1rem;margin-top:1rem}h2{font-size:1.13rem;margin:0 0 .45rem}
+p{margin:.45rem 0;white-space:pre-wrap;overflow-wrap:anywhere}.muted{color:var(--muted)}button,input{font:inherit;width:100%;margin-top:.65rem;border-radius:9px;padding:.57rem .7rem}
+button{background:var(--tint);color:white;border:0;cursor:pointer}button.secondary{color:var(--tint);background:transparent;border:1px solid var(--line)}button:disabled{opacity:.65}
+input{background:var(--surface);color:inherit;border:1px solid var(--line)}progress{width:100%}#code{font:700 2rem ui-monospace,monospace;letter-spacing:.16em}#error{color:#b02232}
+@media(prefers-color-scheme:dark){:root{background:#101318;color:#eef1f6;--surface:#20252d;--muted:#b4bfce;--line:#47505e;--tint:#276bba}#error{color:#ffb1ba}button.secondary{color:#a6cfff}}
+</style></head><body><main>
+<header><img src="logo.svg" alt=""><h1>BariStore</h1></header>
+<section aria-live="polite"><h2 id="title">三合一安装</h2><p class="muted" id="step">正在连接安装器…</p><progress hidden id="progress" max="100"></progress><p id="code" hidden></p><p id="error"></p></section>
+<section id="form" hidden></section><button type="button" class="secondary" id="stop">退出安装</button>
+</main><script>
+const $ = id => document.getElementById(id);
+const api = new URL("api/", location.href.endsWith("/") ? location.href : location.href+"/");
+let questionId = null, running = true, failures = 0;
+async function action(name, extra = {}) {
+  const r = await fetch(new URL("action",api),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:name,...extra})});
+  if (!r.ok || !(await r.json()).ok) throw Error("操作未送达，请重试。");
+}
+function button(parent,label,fn,secondary=false) {
+  const b=document.createElement("button"); b.type="button"; b.textContent=label; if(secondary)b.className="secondary";
+  b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){$("error").textContent=e.message;b.disabled=false}};parent.append(b);
+}
+function question(q) {
+  const f=$("form");
+  if(!q){f.hidden=true;questionId=null;return}
+  if(q.id===questionId)return;
+  questionId=q.id; f.replaceChildren(); f.hidden=false;
+  const h=document.createElement("h2"), p=document.createElement("p");
+  h.textContent=q.title;p.textContent=q.message;f.append(h,p);
+  const answer=value=>action("answer",{id:q.id,value});
+  if(q.kind==="choice"){q.options.forEach((s,i)=>button(f,s,()=>answer(s),i>0));return}
+  const input=document.createElement("input");input.setAttribute("aria-label",q.title);
+  input.type=q.kind==="password"?"password":"text";input.autocapitalize="none";input.autocomplete=q.kind==="code"?"one-time-code":"off";
+  if(q.kind==="code")input.inputMode="numeric";f.append(input);
+  const submit=async()=>{const value=input.value;await answer(value);input.value=""};
+  button(f,"继续",submit);input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();f.querySelector("button").click()}};
+  if(q.options.includes("sms"))button(f,"改用短信验证码",()=>answer("sms"),true);
+}
+async function poll() {
+  try {
+    const r=await fetch(new URL("state",api),{cache:"no-store"});if(!r.ok)throw Error();
+    const s=await r.json(),t=s.task||{};failures=0;
+    $("title").textContent=t.title||"三合一安装";$("step").textContent=t.step||"请选择安装方式";
+    $("error").textContent=t.error||"";$("progress").hidden=t.progress==null;$("progress").value=t.progress||0;
+    $("code").textContent=s.pairing_code||"";$("code").hidden=!s.pairing_code;question(s.question);
+    if(t.done){running=false;$("stop").hidden=true;$("form").hidden=true;await action("seen");return}
+  }catch(e){if(running&&++failures>3)$("error").textContent="暂时联系不上安装器。请返回 Open Minis 查看终端。"}
+  if(running)setTimeout(poll,400);
+}
+$("stop").onclick=async()=>{if(!confirm("退出本次安装？如已更改蜂窝数据，请恢复原来的设置。"))return;try{await action("close")}catch(e){$("error").textContent=e.message}};
+poll();
+</script></body></html>

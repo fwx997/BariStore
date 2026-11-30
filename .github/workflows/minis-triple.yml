@@ -1,0 +1,39 @@
+name: Open Minis 三合一安装器
+on:
+  push:
+    branches: [minis]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-unknown-linux-musl
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: minis-triple-${{ runner.os }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: minis-triple-${{ runner.os }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}-
+      - run: pip install ziglang==0.14.1
+      - run: cargo test --locked
+      - run: sh scripts/build.sh
+      - name: Verify ARM64 executable
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-user
+          mkdir -p output
+          cp target/aarch64-unknown-linux-musl/release/baristore output/baristore-aarch64
+          qemu-aarch64 output/baristore-aarch64 --version
+          cd output
+          sha256sum baristore-aarch64 > SHA256SUMS
+          echo "$GITHUB_SHA" > source-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BariStore-Open-Minis
+          path: output/
+          if-no-files-found: error
