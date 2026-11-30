@@ -292,7 +292,7 @@ impl App {
         if !self.check_vpn().await {
             return Err(session::NO_ROUTE.into());
         }
-        let record = flow::load_record().ok_or("This device is not paired yet.")?;
+        let record = flow::load_record().ok_or("设备尚未配对。")?;
         // Bounded: on mobile data LocalDevVPN can take a connection and then
         // never answer.
         let s = match tokio::time::timeout(std::time::Duration::from_secs(45), Session::open(&record)).await {
@@ -321,7 +321,7 @@ impl App {
     /// `player`: keep Minis running with its player instead of silent speech.
     pub async fn pair(&self, player: bool) -> Result<String, String> {
         // Pairing itself would work on mobile data, but nothing after it would.
-        self.step("Checking Wi-Fi and LocalDevVPN");
+        self.step("正在检查 LocalDevVPN");
         if !self.check_vpn().await {
             return Err(session::NO_ROUTE.into());
         }
@@ -337,22 +337,22 @@ impl App {
                             i.pairing_keepalive = keepalive.unwrap_or("").to_string();
                         }
                         app.step(match keepalive {
-                            Some(_) => "Waiting for Settings",
-                            None => "Waiting for Settings. Minis may stop in the background: be quick.",
+                            Some(_) => "请前往「设置 → 隐私与安全性 → 开发者模式」，轻点与 BariStore 配对。",
+                            None => "请前往系统设置配对，完成后返回 Open Minis。",
                         });
                     }
                     flow::Event::Code { code, attempt, notification } => {
                         if crate::recovery::terminal() { println!("在系统设置中输入配对码 {code}"); }
                         app.inner.lock().unwrap().pairing_code = code;
-                        let new = if attempt == 1 { "the code" } else { "the new code" };
-                        app.step(if notification { format!("Type {new} from the notification in Settings") }
-                                 else { format!("Type {new} below in Settings (no notification could be sent)") });
+                        let new = if attempt == 1 { "验证码" } else { "新验证码" };
+                        app.step(if notification { format!("在系统设置中输入通知里的{new}") }
+                                 else { format!("未能发送通知。请在系统设置中输入下方的{new}") });
                     }
                     flow::Event::WrongCode { attempts_left } => {
                         app.inner.lock().unwrap().pairing_code.clear();
-                        app.step(format!("Wrong code. Tap Pair with BariStore again ({attempts_left} tries left)."));
+                        app.step(format!("配对码有误。请重新轻点与 BariStore 配对，还可尝试 {attempts_left} 次。"));
                     }
-                    flow::Event::Paired { name } => app.step(format!("Paired with {name}")),
+                    flow::Event::Paired { name } => app.step(format!("已与 {name} 配对")),
                 }
             }
         });
@@ -372,12 +372,12 @@ impl App {
             i.setup.device_name = record.peer.name.clone();
         }
         // Prove the new record works and learn Developer Mode's state now.
-        self.step("Checking the connection");
+        self.step("正在验证本机连接");
         match self.device().await {
-            Ok(_) => Ok(format!("Paired with {}.", record.peer.name)),
+            Ok(_) => Ok(format!("已与 {} 配对。", record.peer.name)),
             Err(e) => {
                 logf!("pair: paired, but the first connection failed: {e}");
-                Ok(format!("Paired with {}. Not connected yet: check LocalDevVPN.", record.peer.name))
+                Ok(format!("已与 {} 配对。请检查 LocalDevVPN 连接。", record.peer.name))
             }
         }
     }
@@ -412,31 +412,31 @@ impl App {
             let app = app.clone();
             Box::pin(async move {
                 let where_ = match kind {
-                    gsa::CodeKind::TrustedDevice => "Enter the code Apple sent to your devices.",
-                    gsa::CodeKind::Sms => "Enter the code Apple sent by text message.",
+                    gsa::CodeKind::TrustedDevice => "请输入 Apple 发送至受信任设备的验证码。",
+                    gsa::CodeKind::Sms => "请输入 Apple 通过短信发送的验证码。",
                 };
                 let msg = match hint { Some(h) => format!("{h} {where_}"), None => where_.to_string() };
                 let options: &[&str] = if kind == gsa::CodeKind::TrustedDevice { &["sms"] } else { &[] };
-                app.ask("code", "Two-factor code", &msg, options).await
+                app.ask("code", "双重认证验证码", &msg, options).await
             })
         });
-        self.step("Signing in to Apple");
+        self.step("正在登录 Apple");
         let app = self.clone();
         let status = move |text: String| app.step(text);
         let (gs, account) = gsa::login(email.trim(), &password, ask.as_ref(), &status).await.map_err(|e| e.to_string())?;
         account.save().map_err(|e| format!("signed in, but the session could not be saved: {e}"))?;
-        self.step("Loading your team");
+        self.step("正在读取开发团队");
         let teams = portal::Portal { gs: &gs, account: &account }.teams().await.map_err(|e| e.to_string())?;
         let team = match teams.len() {
-            0 => return Err("This Apple ID has no developer team".into()),
+            0 => return Err("此 Apple 账号缺少开发团队".into()),
             1 => teams[0].clone(),
             _ => {
                 let labels: Vec<String> = teams.iter()
                     .map(|t| format!("{} ({})", t.name, if t.free { "free" } else { t.kind.as_str() })).collect();
                 let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                let pick = self.ask("choice", "Team", "Which team signs your apps?", &refs).await
-                    .ok_or("Cancelled")?;
-                teams.into_iter().zip(labels).find(|(_, l)| *l == pick).map(|(t, _)| t).ok_or("no team chosen")?
+                let pick = self.ask("choice", "开发团队", "请选择用于签名的开发团队。", &refs).await
+                    .ok_or("已取消")?;
+                teams.into_iter().zip(labels).find(|(_, l)| *l == pick).map(|(t, _)| t).ok_or("未选择开发团队")?
             }
         };
         save_team(&team);
@@ -449,7 +449,7 @@ impl App {
             i.setup.free = Some(team.free);
         }
         *self.apple.lock().await = Some(Arc::new((gs, account)));
-        Ok("Signed in.".into())
+        Ok("已登录。".into())
     }
 
     // --- store ----------------------------------------------------------
@@ -609,12 +609,12 @@ impl App {
     /// The start of an install, update or refresh: the device (with
     /// Developer Mode on), the Apple ID and its team.
     async fn job(&self) -> Result<Job, String> {
-        self.step("Connecting");
+        self.step("正在连接设备");
         let session = self.device().await?;
         if self.inner.lock().unwrap().setup.devmode == Some(false) {
             return Err(DEVMODE_OFF.into());
         }
-        self.step("Checking your Apple ID");
+        self.step("正在检查 Apple 账号");
         let apple = self.apple().await?;
         let team = self.team_checked(&apple).await?;
         let (udid, name) = {
@@ -821,7 +821,7 @@ impl App {
     pub async fn refresh_all(&self) -> Result<String, String> {
         let list = install::installed();
         if list.is_empty() {
-            return Ok("No apps to refresh.".into());
+            return Ok("没有需要续签的应用。".into());
         }
         self.refresh(list).await
     }
@@ -835,7 +835,7 @@ impl App {
         let single = (list.len() == 1).then(|| list[0].name.clone());
         let mut job = self.job().await?;
         let started = std::time::Instant::now();
-        self.step("Checking the certificate, App IDs and apps");
+        self.step("正在检查证书、App ID 和已安装应用");
         self.ensure_shared(&mut job).await?;
         let app = self.clone();
         let status = move |s: String| app.step(s);
@@ -1240,7 +1240,7 @@ impl App {
         let (cert, key) = crate::sign::p12::open(&bytes, password)?;
         let apple = self.apple().await?;
         let team = self.team()?;
-        self.step("Checking the certificate with Apple");
+        self.step("正在向 Apple 验证证书");
         let serial = portal::Portal { gs: &apple.0, account: &apple.1 }.adopt(&team.id, &cert, &key).await
             .map_err(|e| e.to_string())?;
         logf!("certificates: imported {serial}; BariStore signs with it now");
@@ -1339,7 +1339,7 @@ impl App {
             return Err("This app does not read a pairing file.".into());
         }
         let s = self.device().await?;
-        let record = flow::load_record().ok_or("This device is not paired yet.")?;
+        let record = flow::load_record().ok_or("设备尚未配对。")?;
         if install::place_pairing_file(&s, bundle_id, &kind, &record).await? {
             Ok("The app has the pairing file now.".into())
         } else {
@@ -1351,7 +1351,7 @@ impl App {
     /// Save to Files, AirDrop, another app).
     pub fn export_pairing(&self) -> Result<Json, String> {
         use base64::Engine;
-        let record = flow::load_record().ok_or("This device is not paired yet.")?;
+        let record = flow::load_record().ok_or("设备尚未配对。")?;
         Ok(json!({"name": "BariStore-Pairing.plist", "type": "application/x-plist",
                   "base64": base64::engine::general_purpose::STANDARD.encode(record.to_remote_only_xml())}))
     }

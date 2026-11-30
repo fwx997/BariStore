@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
 use plist::Value;
+use rsa::{RsaPrivateKey, pkcs8::DecodePrivateKey};
+use sha2::{Digest, Sha256};
 use super::{App, Task};
 use crate::apple::{gsa, portal::{self, DevCert, Portal}};
 use crate::device::{services, session::Session};
@@ -16,6 +18,10 @@ struct Device {
 }
 
 impl App {
+    pub fn recovery_snapshot(&self) -> serde_json::Value {
+        let state = self.inner.lock().unwrap();
+        serde_json::json!({"task": state.task, "question": state.question, "pairing_code": state.pairing_code})
+    }
     pub fn recovery_finished(&self, result: &Result<String, String>) {
         self.set_task(|task| {
             task.done = true;
@@ -108,6 +114,31 @@ impl App {
         Ok(())
     }
 
+    async fn existing_certificate(&self, args: &Args, portal: &Portal<'_>, team: &str,
+                                  certs: &[plist::Dictionary]) -> Result<(), String> {
+        let account = hex::encode(Sha256::digest(portal.account.email.as_bytes()));
+        let previous = args.home.join("isideload").join(&account);
+        if previous.is_dir() {
+            let use_saved = self.ask("choice", "复用签名证书", "是否使用此 Apple 账号先前保存在 siboot 中的签名证书？",
+                                     &["使用已有证书", "从 .p12 文件导入"]).await.ok_or(CANCELLED)?;
+            if use_saved == "使用已有证书" {
+                let mut candidates = vec![previous.join("key")];
+                candidates.extend(std::fs::read_dir(&previous).map_err(|e| e.to_string())?.flatten()
+                    .filter(|f| f.file_name().to_string_lossy().starts_with("key.replaced-")).take(32).map(|f| f.path()));
+                for path in candidates {
+                    let Ok(data) = recovery::read_file(&path, 16384) else { continue };
+                    let Ok(key) = RsaPrivateKey::from_pkcs8_der(&data) else { continue };
+                    let Some(cert) = portal::matching_certificate(certs, &key) else { continue };
+                    portal.adopt(team, &cert.der, &key).await.map_err(|e| e.to_string())?;
+                    return Ok(());
+                }
+                self.step("原安装器中未找到属于所选团队的有效签名证书。");
+            }
+        }
+        let path = self.ask("text", "导入现有证书", "请输入自己从 SideInstaller 或 SideStore 导出的 .p12 在 Open Minis 中的路径。", &[]).await.ok_or(CANCELLED)?;
+        self.import_p12(Path::new(path.trim()), None, portal, team).await
+    }
+
     async fn recovery_certificate(&self, args: &Args, portal: &Portal<'_>, team: &str) -> Result<DevCert, String> {
         let certs = portal.certificates(team).await.map_err(|e| format!("无法读取该开发团队的证书（{e}）。"))?;
         if let Some(path) = &args.certificate {
@@ -117,8 +148,7 @@ impl App {
         } else if let Some(cert) = portal::saved_certificate(&certs) {
             return Ok(cert);
         } else {
-            let path = self.ask("text", "复用现有证书", "这个团队已有开发证书。请输入自己从 SideInstaller 或 SideStore 导出的 .p12 在 Open Minis 中的路径。", &[]).await.ok_or(CANCELLED)?;
-            self.import_p12(Path::new(path.trim()), None, portal, team).await?;
+            self.existing_certificate(args, portal, team, &certs).await?;
         }
         portal::saved_certificate(&certs).ok_or_else(|| "证书与所选开发团队不匹配。".into())
     }

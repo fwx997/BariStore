@@ -29,6 +29,7 @@ jobs:
           mkdir -p output
           cp target/aarch64-unknown-linux-musl/release/baristore output/baristore-aarch64
           qemu-aarch64 output/baristore-aarch64 --version
+          timeout 90 python3 scripts/test-recovery.py output/baristore-aarch64
           cd output
           sha256sum baristore-aarch64 > SHA256SUMS
           echo "$GITHUB_SHA" > source-commit.txt

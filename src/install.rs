@@ -317,7 +317,7 @@ async fn fit_app_ids(ctx: &Context<'_>, apps: &[&bundle::Bundle], main: &bundle:
     if missing(ids) <= left && !wants_extensions {
         return Ok(());
     }
-    status("Looking for App IDs to reuse".into());
+    status("正在查找可复用的 App ID".into());
     let in_use = |id: &str| shared.on_device.iter().any(|d| id == d || id.starts_with(&format!("{d}.")));
     let taken: Vec<String> = ids.values().cloned().collect();
     let mut free: Vec<&AppId> = existing.iter()
@@ -335,13 +335,13 @@ async fn fit_app_ids(ctx: &Context<'_>, apps: &[&bundle::Bundle], main: &bundle:
         // Ask which App ID of an app that is gone the new one takes.
         let labels: Vec<String> = free.iter().map(|a| format!("{} ({})", a.name, a.identifier)).collect();
         let mut options = labels.clone();
-        options.push("Cancel".into());
+        options.push("取消".into());
         let message = format!("This app needs {} new App IDs and {left} of {FREE_APP_IDS} are left. Reuse the App ID \
                                of an app that is not on this device (one your other device uses keeps working \
                                there until its next refresh):", missing(ids));
-        let pick = (ctx.ask)("Not enough App IDs".into(), message, options).await;
+        let pick = (ctx.ask)("App ID 不足".into(), message, options).await;
         let Some(index) = pick.and_then(|p| labels.iter().position(|l| *l == p)) else {
-            return Err("Cancelled".into());
+            return Err("已取消".into());
         };
         let chosen = free.remove(index);
         logf!("install: reusing App ID {} for {}", chosen.identifier, main.name);
@@ -386,7 +386,7 @@ pub async fn certificate(portal: &Portal<'_>, team: &str, ask: &Asker) -> Result
             if another {
                 options.push(IMPORT_INSTEAD.into());
             }
-            options.push("Cancel".into());
+            options.push("取消".into());
             let message = if another {
                 "Your Apple ID has no room for another development certificate, and its BariStore certificate is \
                  not this device's: BariStore on another device (or before a reset) signs with it. Revoking it \
@@ -425,7 +425,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     let portal = Portal { gs: ctx.gs, account: ctx.account };
     let team = ctx.team.id.as_str();
     let started = std::time::Instant::now();
-    status("Reading the app".into());
+    status("正在读取应用".into());
     let read_pct = Arc::new(AtomicU64::new(0));
     let reading = {
         let read_pct = read_pct.clone();
@@ -439,7 +439,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
             tokio::select! {
                 done = &mut reading => break done.map_err(|e| e.to_string()).and_then(|r| r),
                 _ = tokio::time::sleep(std::time::Duration::from_millis(300)) =>
-                    progress("Reading the app".into(), read_pct.load(Ordering::Relaxed) as u32),
+                    progress("正在读取应用".into(), read_pct.load(Ordering::Relaxed) as u32),
             }
         }
     };
@@ -496,7 +496,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         let app_id = match shared.app_ids.iter().find(|a| &a.identifier == new_id) {
             Some(a) => a.clone(),
             None => {
-                status(format!("New App ID for {}", b.name));
+                status(format!("正在为 {} 注册 App ID", b.name));
                 let added = portal.add_app_id(team, new_id, &b.name).await
                     .map_err(|e| if e.code == 9401 || e.message.contains("maximum") {
                         format!("Apple has no App ID left for {} ({e}). Turning on Remove extensions needs fewer.", b.name)
@@ -519,7 +519,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         Some(group) => portal.group_id(team, group).await.map_err(|e| e.to_string())?,
         None => None,
     };
-    status(format!("Profile{} for {}", if apps.len() == 1 { "" } else { "s" }, main.name));
+    status(format!("正在为 {} 准备描述文件", main.name));
     let portal = &portal;
     let answers = futures_util::future::join_all(apps.iter().map(|b| {
         let (app_id, group_id, main_dir) = (&app_ids[b.dir.as_str()], group_id.as_deref(), main.dir.as_str());
@@ -597,13 +597,13 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         info_edits,
         add_files,
     };
-    status("Signing".into());
+    status("正在签名".into());
     let started = std::time::Instant::now();
     let kind = kind_for(&main.id, has_sidestore_framework(&ipa));
     let out = tokio::task::block_in_place(|| {
-        bundle::sign(&mut ipa, &plan, &mut |n, t| progress(format!("Signing {n} of {t}"), (n * 100 / t.max(1)) as u32))?;
+        bundle::sign(&mut ipa, &plan, &mut |n, t| progress(format!("正在签名（{n}/{t}）"), (n * 100 / t.max(1)) as u32))?;
         logf!("install: signed in {:.1} s", started.elapsed().as_secs_f64());
-        status("Packing the app".into());
+        status("正在打包应用".into());
         ipa.write(&signed_path())
     })?;
     logf!("install: signed and packed in {:.1} s", started.elapsed().as_secs_f64());
@@ -703,7 +703,7 @@ pub async fn refresh_profiles(portal: &Portal<'_>, team: &str, session: &Session
     })).await;
     let profiles: HashMap<&str, Result<(Vec<u8>, u64), String>> =
         wanted.iter().map(|a| a.id.as_str()).zip(fetched).collect();
-    status("Installing the new profiles".into());
+    status("正在安装新描述文件".into());
     let mut installed: HashMap<&str, Result<u64, String>> = HashMap::new();
     let mut out = Vec::new();
     for plan in plans {

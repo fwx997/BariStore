@@ -5,7 +5,7 @@
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-const BASE: &str = "https://github.com/barismd/BariStore/releases/latest/download";
+const BASE: &str = "https://github.com/fwx997/BariStore/releases/latest/download";
 
 pub enum Outcome {
     UpToDate,

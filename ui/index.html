@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -203,7 +203,7 @@ async function act(action, extra = {}) {
     return j;
   } catch (e) {
     poll();
-    return { ok: false, message: "BariStore does not answer. It starts again by itself; if not, type baristore in Minis." };
+    return { ok: false, message: "BariStore 暂时没有响应。稍后可在 Open Minis 输入 baristore 再次打开。" };
   }
 }
 function toast(msg) {
@@ -282,10 +282,10 @@ function plural(n, one, many) { return `${n} ${n === 1 ? one : many || one + "s"
 function timeLeft(expires) {
   if (!expires) return null;
   const ms = expires * 1000 - Date.now();
-  if (ms <= 0) return { text: "Expired", cls: "bad" };
+  if (ms <= 0) return { text: "已过期", cls: "bad" };
   const hours = Math.floor(ms / 3600000), days = Math.floor(hours / 24), rest = hours % 24;
   const text = days && rest ? `${plural(days, "day")}, ${plural(rest, "hour")} left`
-    : days ? `${plural(days, "day")} left` : hours ? `${plural(hours, "hour")} left` : "Less than an hour left";
+    : days ? `${plural(days, "day")} left` : hours ? `${plural(hours, "hour")} left` : "剩余不足一小时";
   return { text, cls: days < 1 ? "bad" : days < 3 ? "warn" : "good" };
 }
 function dateText(unix, year) {
@@ -304,8 +304,9 @@ const tabIcons = {
 const GEAR = tabIcons.options;
 /** The logo and the title; with buttons, they take the top row (as iOS's toolbars) and the title goes under them. */
 function header(title, extra = "") {
-  return extra ? `<header class="top"><img src="logo.svg" alt=""><div class="grow"></div>${extra}</header><h1 class="large">${title}</h1>`
-    : `<header class="top"><img src="logo.svg" alt=""><h1>${title}</h1></header>`;
+  const power = '<button class="link" aria-label="退出 BariStore" onclick="confirmQuit()">退出</button>';
+  return extra ? `<header class="top"><img src="logo.svg" alt=""><div class="grow"></div>${extra}${power}</header><h1 class="large">${title}</h1>`
+    : `<header class="top"><img src="logo.svg" alt=""><h1 class="grow">${title}</h1>${power}</header>`;
 }
 function toggleRow(id, label, note, on, disabled) {
   return `<div class="row"><div class="grow"><div>${label}</div><div class="muted small">${note}</div></div>
@@ -323,11 +324,11 @@ function needsSetup() { return S && (!S.setup.paired || !S.setup.signed_in || !S
 function pairingHow() {
   const player = S.pairing_keepalive === "Minis's player";
   return `<ol class="how small">
-    ${player ? "<li>Swipe Minis's player down. It keeps playing in a small bubble: leave it.</li>" : ""}
-    <li>Open <b>Settings › Privacy & Security › Developer Mode</b>. It is there now, even if it was not before.</li>
-    <li>At the bottom, tap <b>Pair with BariStore</b> and enter your passcode.</li>
-    <li>Type the 6-digit code from the notification.</li>
-    <li>If Developer Mode is off, turn it on there (the device restarts).</li></ol>`;
+    ${player ? "<li>向下收起 Minis 播放器，保持小窗播放。</li>" : ""}
+    <li>打开 <b>设置 → 隐私与安全性 → 开发者模式</b>。</li>
+    <li>在页面底部轻点 <b>与 BariStore 配对</b> 并输入设备密码。</li>
+    <li>输入通知中的六位配对码。</li>
+    <li>在这里开启开发者模式后，设备会重新启动。</li></ol>`;
 }
 
 function setupView() {
@@ -335,44 +336,44 @@ function setupView() {
   const vpn = st.vpn === true, paired = st.paired, signed = st.signed_in;
   const step = !paired ? (vpn ? 2 : 1) : !signed ? 3 : 4;
   const li = (n, title, body) => `<li class="${n < step ? "done" : n === step ? "now" : ""}"><div class="grow"><b>${title}</b>${n === step ? `<div class="muted small" style="margin-top:4px">${body}</div>` : ""}</div></li>`;
-  const other = S.vpn_message && !S.vpn_message.startsWith("No connection");
-  const s1 = st.vpn == null ? `Checking LocalDevVPN…`
-    : `Connect <b>LocalDevVPN</b> (App Store) on Wi-Fi. BariStore continues by itself.
+  const other = S.vpn_message && !S.vpn_message.startsWith("尚未连接");
+  const s1 = st.vpn == null ? `正在检查 LocalDevVPN…`
+    : `请连接 <b>LocalDevVPN</b>，商店会继续检查本机连接。
      ${other ? `<div class="notice bad">${esc(S.vpn_message)}</div>` : ""}
-     <button class="btn secondary" onclick="check()">Check again</button>`;
-  const s2 = `Settings shows where to tap once you start.
-     <button class="btn" onclick="act('pair')">Start pairing</button>`;
-  const s3 = `<div style="display:flex;gap:10px;align-items:flex-start"><div class="grow">Sign in with your Apple ID. A free one is enough.</div>
-       <button class="gear" onclick="openAnisette()" aria-label="Anisette server">${GEAR}</button></div>
-     ${st.devmode === false ? `<div class="notice">Developer Mode is off: turn it on in Settings › Privacy & Security › Developer Mode (the device restarts).</div>` : ""}
-     <input class="field" id="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Apple ID email" value="${esc(st.email)}">
-     <input class="field" id="password" type="password" autocomplete="current-password" placeholder="Password">
-     <button class="btn" onclick="login()">Sign in</button>
-     <div class="small muted" style="margin-top:10px">Your password stays on this device and is never saved.</div>`;
+     <button class="btn secondary" onclick="check()">重新检查</button>`;
+  const s2 = `开始后请按提示前往系统设置。
+     <button class="btn" onclick="act('pair')">开始配对</button>`;
+  const s3 = `<div style="display:flex;gap:10px;align-items:flex-start"><div class="grow">使用 Apple 账号登录，免费账号即可。</div>
+       <button class="gear" onclick="openAnisette()" aria-label="Anisette 服务器">${GEAR}</button></div>
+     ${st.devmode === false ? `<div class="notice">请在「设置 → 隐私与安全性 → 开发者模式」中开启开发者模式，然后按提示重启设备。</div>` : ""}
+     <input class="field" id="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Apple 账号邮箱" value="${esc(st.email)}">
+     <input class="field" id="password" type="password" autocomplete="current-password" placeholder="密码">
+     <button class="btn" onclick="login()">登录</button>
+     <div class="small muted" style="margin-top:10px">密码仅在本机用于本次登录。</div>`;
   return `<div class="wrap">
-    <header class="top"><img src="logo.svg" alt=""><div><div style="font-weight:700;font-size:20px">BariStore</div><div class="muted small">Set up this device</div></div></header>
+    <header class="top"><img src="logo.svg" alt=""><div><div style="font-weight:700;font-size:20px">BariStore</div><div class="muted small">设置此设备</div></div></header>
     <div class="card pad"><ol class="steps">
-      ${li(1, "Wi-Fi and LocalDevVPN", s1)}
+      ${li(1, "Wi-Fi 与 LocalDevVPN", s1)}
       ${li(2, `Pair this device`, s2)}
-      ${li(3, "Apple ID", s3)}
-      ${li(4, "Done", `<button class="btn" onclick="act('settings',{settings:{setup_done:true}})">Open the store</button>`)}
+      ${li(3, "Apple 账号", s3)}
+      ${li(4, "完成", `<button class="btn" onclick="act('settings',{settings:{setup_done:true}})">打开商店</button>`)}
     </ol></div>
     ${paired ? `<div class="small muted" style="text-align:center">Paired with ${esc(st.device_name || "this device")}</div>` : ""}
-    <button class="link bad" style="text-align:center" onclick="ask({title:'Start again?', message:'BariStore forgets the pairing, the Apple ID session and its settings, and setup starts from the beginning. Apps stay on the device.', ok:'Start again', danger:true, run:reset})">Start again</button>
+    <button class="link bad" style="text-align:center" onclick="ask({title:'重新开始设置？', message:'将清除配对、Apple 登录状态和相关设置，重新设置本机。已安装的应用会保留。', ok:'重新设置', danger:true, run:reset})">重新设置</button>
   </div>`;
 }
 async function check() { const r = await act("check"); S.vpn_message = r.ok ? "" : r.message; render(); }
 function login() {
   const email = $("#email").value.trim(), password = $("#password").value;
-  if (!email || !password) { toast("Enter your Apple ID email and password."); return; }
+  if (!email || !password) { toast("请输入 Apple 账号和密码。"); return; }
   act("login", { email, password });
 }
 
 // ---------------------------------------------------------------- featured
 /** AltStore's category identifiers (and BariStore's own "stores"), in the order the chips show them. */
-const CATEGORIES = [["games", "Games"], ["entertainment", "Entertainment"], ["stores", "Stores"], ["utilities", "Utilities"],
-  ["developer", "Developer"], ["photo-video", "Photo & Video"], ["social", "Social"], ["lifestyle", "Lifestyle"],
-  ["other", "Other"]];
+const CATEGORIES = [["games", "游戏"], ["entertainment", "娱乐"], ["stores", "商店"], ["utilities", "工具"],
+  ["developer", "开发"], ["photo-video", "摄影与视频"], ["social", "社交"], ["lifestyle", "生活"],
+  ["other", "其他"]];
 let category = "";
 function categoryOf(a) { const c = (a.category || "").toLowerCase(); return CATEGORIES.some(([k]) => k === c) ? c : "other"; }
 function matches(a) {
@@ -399,7 +400,7 @@ function shortText(a) {
 /** Screenshots come shrunk from BariStore (full-size ones would fill the page's memory). */
 function shotUrl(u, size) { return "icon?s=" + size + "&u=" + encodeURIComponent(u); }
 function getButton(a) {
-  return `<button class="pill" data-key="${esc(a.key)}" onclick="event.stopPropagation();openApp(this.dataset.key)">${isInstalled(a) ? "VIEW" : "GET"}</button>`;
+  return `<button class="pill" data-key="${esc(a.key)}" onclick="event.stopPropagation();openApp(this.dataset.key)">${isInstalled(a) ? "查看" : "获取"}</button>`;
 }
 function tile(a) {
   const text = shortText(a);
@@ -416,10 +417,10 @@ function heroRow(a) {
 }
 function featuredView() {
   const present = new Set(C.apps.map(categoryOf));
-  const chips = [["", "All"], ...CATEGORIES.filter(([k]) => present.has(k))];
+  const chips = [["", "全部"], ...CATEGORIES.filter(([k]) => present.has(k))];
   return `<div class="wrap">
-    ${header("Featured", `<button class="pill quiet" onclick="pickIpa()">Add IPA</button><button class="pill quiet" onclick="openSheet({kind:'sources'})">Sources</button>`)}
-    <input class="search" type="search" placeholder="Search apps" value="${esc(query)}" oninput="query=this.value;renderList()">
+    ${header("精选", `<button class="pill quiet" onclick="pickIpa()">添加 IPA</button><button class="pill quiet" onclick="openSheet({kind:'sources'})">应用源</button>`)}
+    <input class="search" type="search" placeholder="搜索应用" value="${esc(query)}" oninput="query=this.value;renderList()">
     <div class="cats">${chips.map(([k, l]) => `<button class="cat ${category === k ? "on" : ""}" data-c="${k}" onclick="pickCategory(this.dataset.c)">${l}</button>`).join("")}</div>
     <div id="list">${listHtml()}</div>
   </div>`;
@@ -455,13 +456,13 @@ function listHtml() {
   const apps = listedApps();
   // Recommended until it is installed.
   const recommended = searching || category ? [] : C.apps.filter((a) => a.recommended && !isInstalled(a));
-  const title = searching ? "Results" : category ? CATEGORIES.find(([k]) => k === category)[1] : "All apps";
+  const title = searching ? "搜索结果" : category ? CATEGORIES.find(([k]) => k === category)[1] : "全部应用";
   // The errors of the fetch that ended, not while a new one runs.
   const errors = C.refreshing ? [] : C.sources.filter((s) => s.error);
-  return `${recommended.length ? `<h2>Recommended</h2><div class="hero">${recommended.map(heroRow).join("")}</div>` : ""}
-    <h2>${title} ${C.refreshing ? '<span class="muted small">updating…</span>' : ""}</h2>
+  return `${recommended.length ? `<h2>推荐</h2><div class="hero">${recommended.map(heroRow).join("")}</div>` : ""}
+    <h2>${title} ${C.refreshing ? '<span class="muted small">更新中…</span>' : ""}</h2>
     ${apps.length ? `<div class="grid">${apps.slice(0, shown).map(tile).join("")}</div>${apps.length > shown ? '<div id="more" class="more"><span class="spin"></span></div>' : ""}`
-      : `<div class="card"><div class="empty">${C.refreshing ? "Loading sources…" : "No apps match."}</div></div>`}
+      : `<div class="card"><div class="empty">${C.refreshing ? "正在载入应用源…" : "未找到匹配的应用。"}</div></div>`}
     ${errors.length ? `<div class="notice small">${errors.map((s) => `${esc(s.name)}: ${esc(s.error)}`).join("<br>")}</div>` : ""}`;
 }
 function renderList() { shown = BATCH; const l = $("#list"); if (l) { l.innerHTML = listHtml(); hydrate(l); } }
@@ -469,29 +470,29 @@ function renderList() { shown = BATCH; const l = $("#list"); if (l) { l.innerHTM
 function sourcesSheet() {
   const rows = C.sources.map((s) => `<div class="row"><div class="grow"><div class="ell">${esc(s.name)}</div>
       <div class="ell muted small">${esc(s.url)}</div>${s.error ? `<div class="note">${esc(s.error)}</div>` : ""}</div>
-      <button class="pill quiet" data-url="${esc(s.url)}" data-name="${esc(s.name)}" onclick="removeSource(this.dataset.url, this.dataset.name)">Remove</button></div>`).join("");
+      <button class="pill quiet" data-url="${esc(s.url)}" data-name="${esc(s.name)}" onclick="removeSource(this.dataset.url, this.dataset.name)">移除</button></div>`).join("");
   const suggested = (C.suggested || []).map((s) => `<div class="row"><div class="grow"><div class="ell">${esc(s.name)}</div>
       <div class="ell muted small">${esc(s.url)}</div></div>
-      <button class="pill" data-url="${esc(s.url)}" onclick="addSource(this.dataset.url)">Add</button></div>`).join("");
+      <button class="pill" data-url="${esc(s.url)}" onclick="addSource(this.dataset.url)">添加</button></div>`).join("");
   return {
-    title: "Sources",
-    body: `<p class="muted small">AltSources (AltStore and SideStore format) whose apps appear in Featured.</p>
-      <h2>Add a source</h2>
+    title: "应用源",
+    body: `<p class="muted small">已添加的 AltStore 和 SideStore 应用源会显示在「精选」中。</p>
+      <h2>添加应用源</h2>
       <input class="field" id="srcurl" type="url" autocapitalize="none" spellcheck="false" placeholder="https://example.com/apps.json">
-      <button class="btn" onclick="addSource($('#srcurl').value)">Add source</button>
-      <h2>Your sources</h2>
-      <div class="card">${rows || '<div class="empty">No sources.</div>'}</div>
-      ${suggested ? `<h2>Suggested</h2><div class="card">${suggested}</div>` : ""}`,
+      <button class="btn" onclick="addSource($('#srcurl').value)">添加应用源</button>
+      <h2>我的应用源</h2>
+      <div class="card">${rows || '<div class="empty">暂无应用源。</div>'}</div>
+      ${suggested ? `<h2>建议的应用源</h2><div class="card">${suggested}</div>` : ""}`,
   };
 }
 async function addSource(url) {
   const r = await act("source_add", { url: (url || "").trim() });
   if (!r.ok) { toast(r.message); return; }
-  toast("Source added. Loading its apps…");
+  toast("已添加来源，正在载入应用…");
   loadCatalog();
 }
 function removeSource(url, name) {
-  ask({ title: `Remove ${name}?`, message: "Its apps leave Featured. Installed apps stay.", ok: "Remove", danger: true,
+  ask({ title: `Remove ${name}?`, message: "此来源的应用将从精选中移除，已安装的应用会保留。", ok: "移除", danger: true,
     run: async () => { await act("source_remove", { url }); loadCatalog(); openSheet({ kind: "sources" }); } });
 }
 
@@ -555,24 +556,24 @@ function idChoices(app) {
   const until = (a) => a?.expires ? " · until " + dateText(a.expires) : "";
   const copies = (S.installed || []).filter((i) => i.original_id === app.bundle_id);
   const out = copies.map((i) => ({ id: i.bundle_id, replace: true, title: `Replace ${i.name} ${i.version || ""}`.trim(),
-    note: i.bundle_id, hint: "Installed with BariStore. It is updated in place: its data and App IDs stay." }));
+    note: i.bundle_id, hint: "由 BariStore 安装。覆盖更新保留应用数据和 App ID。" }));
   const mine = list.find((a) => a.identifier === own);
   let other = null;
   if (mine && !copies.some((i) => i.bundle_id === own)) {
-    if (!mine.app) out.push({ id: own, title: "Its own App ID", note: own + until(mine), hint: "Made for it before and free again." });
+    if (!mine.app) out.push({ id: own, title: "使用原 App ID", note: own + until(mine), hint: "复用之前为该应用创建的 App ID。" });
     else if (!mine.note.startsWith("used by")) out.push({ id: own, replace: true, title: `Replace ${mine.app}`, note: own,
       hint: `${mine.app} is on this device under its own App ID. It is updated in place: its data stays.` });
-    else other = { id: own, title: "Its own App ID", note: own,
+    else other = { id: own, title: "使用原 App ID", note: own,
       warn: `${mine.app} is installed under it now: installing replaces ${mine.app}.` };
   }
-  if (!mine || mine.app) out.push({ id: "", title: "New App ID", note: ids?.list && ids.free ? `${ids.left} of ${ids.max} left` : "" });
+  if (!mine || mine.app) out.push({ id: "", title: "新建 App ID", note: ids?.list && ids.free ? `${ids.left} of ${ids.max} left` : "" });
   if (other) out.push(other);
   for (const a of list) {
     if (!a.app && a.identifier !== own && !copies.some((i) => i.bundle_id === a.identifier)) {
       out.push({ id: a.identifier, reused: true, title: `Reuse ${a.name}`, note: a.identifier + until(a) });
     }
   }
-  out.push({ id: "custom", custom: true, title: "Custom App ID", note: "One you type, such as com.example.app" });
+  out.push({ id: "custom", custom: true, title: "自定义 App ID", note: "输入自定义标识，例如 com.example.app" });
   return out;
 }
 /** A custom App ID as BariStore makes it (install.rs custom_identifier): the team appended; null when it is not one. */
@@ -591,7 +592,7 @@ function idChoice(app) {
   const all = idChoices(app);
   return all.find((c) => c.id === opts.reuse_id) || all[0];
 }
-/** The App ID choice's "Extensions too": whether it can be on, and what to say. */
+/** The App ID choice's "包含应用扩展": whether it can be on, and what to say. */
 function extensionsToo(choice) {
   const ids = S.app_ids, pick = choice?.id;
   if (!pick || choice.replace || choice.custom || !ids?.list) return null;
@@ -617,18 +618,18 @@ function installOptionsHtml(app) {
         <div class="muted small" id="customnote" style="margin-top:6px">${esc(customIdNote())}</div>` : ""}</div></div>`;
   const ext = extensionsToo(picked);
   const appIds = !S.setup.signed_in ? "" : `${choices.map(choice).join("")}
-       ${!ids || !ids.list ? `<div class="muted small" style="margin-top:6px">${appIdsError ? esc(appIdsError) : "Loading your App IDs…"}</div>`
-         : choices.some((c) => c.reused) ? "" : `<div class="muted small" style="margin-top:6px">No App ID of a deleted app is free to reuse.</div>`}
-       ${ext && !ext.hidden ? `<div class="card" style="margin-top:8px">${toggleRow("opt:reuse_extensions", "Extensions too", `Extensions take free App IDs under the chosen one instead of new ones. ${esc(ext.note)}`, opts.reuse_extensions && ext.ok, !ext.ok)}</div>` : ""}`;
+       ${!ids || !ids.list ? `<div class="muted small" style="margin-top:6px">${appIdsError ? esc(appIdsError) : "正在载入 App ID…"}</div>`
+         : choices.some((c) => c.reused) ? "" : `<div class="muted small" style="margin-top:6px">暂无可复用的已删除应用的 App ID。</div>`}
+       ${ext && !ext.hidden ? `<div class="card" style="margin-top:8px">${toggleRow("opt:reuse_extensions", "包含应用扩展", `Extensions take free App IDs under the chosen one instead of new ones. ${esc(ext.note)}`, opts.reuse_extensions && ext.ok, !ext.ok)}</div>` : ""}`;
   const shown = opts.icon ? { name: app.name, icon_url: opts.icon_url } : app;
-  return `<h2>Options</h2>
+  return `<h2>选项</h2>
     <div class="card">
-      ${toggleRow("opt:remove_extensions", "Remove extensions", `${freeTeam() ? "Uses fewer App IDs (a free Apple ID has 10). " : ""}Widgets and share sheets of this app stop working.`, opts.remove_extensions)}
-      ${toggleRow("opt:increased_memory", "Increased Memory Limit", `More memory for emulators and LiveContainer, where the device supports it.`, opts.increased_memory)}
-      <div class="row">${iconHtml(shown)}<div class="grow"><div>App icon</div>
-        <div class="muted small">${opts.icon ? "Your picture" : "The app's own"}</div></div>
-        ${opts.icon ? `<button class="pill quiet" onclick="opts.icon='';opts.icon_url='';renderSheet()">Reset</button>` : ""}
-        <button class="pill quiet" onclick="chooseSheetIcon()">Choose</button></div>
+      ${toggleRow("opt:remove_extensions", "移除扩展", `${freeTeam() ? "Uses fewer App IDs (a free Apple ID has 10). " : ""}Widgets and share sheets of this app stop working.`, opts.remove_extensions)}
+      ${toggleRow("opt:increased_memory", "提高内存上限", `More memory for emulators and LiveContainer, where the device supports it.`, opts.increased_memory)}
+      <div class="row">${iconHtml(shown)}<div class="grow"><div>应用图标</div>
+        <div class="muted small">${opts.icon ? "自选图片" : "The app's own"}</div></div>
+        ${opts.icon ? `<button class="pill quiet" onclick="opts.icon='';opts.icon_url='';renderSheet()">重置</button>` : ""}
+        <button class="pill quiet" onclick="chooseSheetIcon()">选择</button></div>
     </div>
     ${appIds ? `<h2>App ID</h2>${appIds}` : ""}`;
 }
@@ -656,7 +657,7 @@ function pickIcon(done) {
       const png = await squareIcon(file);
       const r = await (await timed(T + "/api/upload-icon", { method: "POST", body: png }, 60000)).json();
       if (r.ok) done(r); else toast(r.message);
-    } catch (e) { toast("That picture cannot be used."); }
+    } catch (e) { toast("这张图片无法使用。"); }
   });
   input.addEventListener("cancel", () => input.remove());
   input.click();
@@ -692,7 +693,7 @@ function detailSheet() {
   const versions = a.versions.map((x, i) => `<div class="choice ${i === pickVersion ? "on" : ""}" data-i="${i}" onclick="pickDetailVersion(+this.dataset.i)">
       <div class="radio"></div><div class="grow"><div style="font-weight:600">${esc(channelName(a, x))}
       <span class="muted" style="font-weight:400">${esc(x.version)}</span></div>
-      <div class="muted small">${esc(x.source)}${x.date ? " · " + esc(x.date) : ""}${x.size ? " · " + Math.round(x.size / 1e6) + " MB" : ""}</div>
+      <div class="muted small">${esc(x.source)}${x.date ? " · " + esc(String(x.date).slice(0, 10)) : ""}${x.size ? " · " + Math.round(x.size / 1e6) + " MB" : ""}</div>
       ${x.warning ? `<div class="note">${esc(x.warning)}</div>` : ""}</div></div>`).join("");
   return {
     title: "",
@@ -701,31 +702,31 @@ function detailSheet() {
       ${installed ? `<div class="chips"><span class="chip good">Installed ${esc(installed.version)}</span></div>` : ""}</div>`,
     body: `${a.subtitle ? `<p>${esc(a.subtitle)}</p>` : ""}
       ${(a.screenshots || []).length ? `<div class="shots">${a.screenshots.map((u) => `<div class="pic loading">${pic(shotUrl(u, 1100), true)}</div>`).join("")}</div>` : ""}
-      <h2>${a.versions.length > 1 ? "Choose a version" : "Version"}</h2>${versions}
+      <h2>${a.versions.length > 1 ? "选择版本" : "版本"}</h2>${versions}
       ${installOptionsHtml(a)}
-      ${a.description ? `<h2>About</h2><p class="muted small" style="white-space:pre-wrap">${esc(a.description.slice(0, 1500))}</p>` : ""}
-      ${v && v.notes ? `<details><summary>Release notes</summary><p class="small muted" style="white-space:pre-wrap">${esc(v.notes)}</p></details>` : ""}`,
+      ${a.description ? `<h2>关于</h2><p class="muted small" style="white-space:pre-wrap">${esc(a.description.slice(0, 1500))}</p>` : ""}
+      ${v && v.notes ? `<details><summary>更新说明</summary><p class="small muted" style="white-space:pre-wrap">${esc(v.notes)}</p></details>` : ""}`,
     foot: `<button class="btn" onclick="install()">${installLabel(a, v?.version)}</button>
-      ${hasLiveContainer(a) ? `<button class="btn secondary" onclick="installToLc()">Install to LiveContainer</button>` : ""}`,
+      ${hasLiveContainer(a) ? `<button class="btn secondary" onclick="installToLc()">安装到 LiveContainer</button>` : ""}`,
   };
 }
 /** The install button: Update or Install again when the new build goes over an installed one. */
 function installLabel(app, version) {
   const c = idChoice(app);
-  if (!c?.replace) return "Install";
+  if (!c?.replace) return "安装";
   const copy = (S.installed || []).find((i) => i.bundle_id === c.id);
-  return copy && version && copy.version !== version ? "Update" : "Install again";
+  return copy && version && copy.version !== version ? "更新" : "重新安装";
 }
-/** A version's name on the detail sheet: its track ("Nightly"), "Stable" beside tracks, else its source. */
+/** A version's name on the detail sheet: its track ("每夜构建"), "稳定版" beside tracks, else its source. */
 function channelName(a, x) {
   if (x.channel) return x.channel[0].toUpperCase() + x.channel.slice(1);
-  return a.versions.some((v) => v.source_url === x.source_url && v.channel) ? "Stable" : x.source;
+  return a.versions.some((v) => v.source_url === x.source_url && v.channel) ? "稳定版" : x.source;
 }
-/** What the install sheet sends: the App ID choice (a custom one as typed), "Extensions too" only when it is
+/** What the install sheet sends: the App ID choice (a custom one as typed), "包含应用扩展" only when it is
  *  allowed; null (and a word why) when the custom App ID is not one. */
 function installOpts(app) {
   const c = idChoice(app);
-  if (c?.custom && !customId(opts.custom_id)) { toast("Type a custom App ID such as com.example.app."); return null; }
+  if (c?.custom && !customId(opts.custom_id)) { toast("请输入 App ID，例如 com.example.app。"); return null; }
   return { remove_extensions: opts.remove_extensions, increased_memory: opts.increased_memory, icon: opts.icon,
            reuse_id: c?.custom ? "" : c?.id || "", custom_id: c?.custom ? opts.custom_id.trim() : "",
            reuse_extensions: !!(opts.reuse_extensions && extensionsToo(c)?.ok) };
@@ -765,10 +766,10 @@ function pickIpa() {
 }
 function pickingSheet() {
   return {
-    title: "Add IPA",
-    body: `<p>Choose an .ipa file.</p><div class="bar indet"><i></i></div>
-      <p class="muted small">A big app takes a moment to open: iOS copies it out of Files for BariStore first.</p>`,
-    foot: `<button class="btn secondary" onclick="closeSheet()">Cancel</button>`,
+    title: "添加 IPA",
+    body: `<p>选择一个 .ipa 文件。</p><div class="bar indet"><i></i></div>
+      <p class="muted small">iOS 会先从「文件」中读取 IPA，大文件可能需要稍等。</p>`,
+    foot: `<button class="btn secondary" onclick="closeSheet()">取消</button>`,
   };
 }
 /** Sends the file to BariStore, which keeps it on disk and reads the app inside. */
@@ -781,7 +782,7 @@ function uploadIpa(file) {
   xhr.onload = () => {
     if (!mine()) return;
     let r = {};
-    try { r = JSON.parse(xhr.responseText); } catch (e) { r = { ok: false, message: "BariStore did not answer." }; }
+    try { r = JSON.parse(xhr.responseText); } catch (e) { r = { ok: false, message: "BariStore 未响应。" }; }
     if (!r.ok) { closeSheet(); toast(r.message); return; }
     opts = freshOpts();
     ipaInfo = { state: "ok", ...r.info };
@@ -790,7 +791,7 @@ function uploadIpa(file) {
     renderSheet();
     loadAppIds(true);
   };
-  xhr.onerror = () => { if (mine()) { closeSheet(); toast("The upload failed."); } };
+  xhr.onerror = () => { if (mine()) { closeSheet(); toast("文件传输失败。"); } };
   xhr.open("POST", T + "/api/upload");
   xhr.send(file);
 }
@@ -801,12 +802,12 @@ function uploadSheet() {
   const left = sheet.sent && secs > 2 ? Math.ceil((sheet.size - sheet.sent) / (sheet.sent / secs)) : 0;
   const eta = left > 3 ? ` · about ${left < 90 ? left + " s" : Math.round(left / 60) + " min"} left` : "";
   return {
-    title: "Adding IPA",
+    title: "正在添加 IPA",
     body: `<p class="ell" style="font-weight:600">${esc(sheet.name)}</p>
-      ${sheet.reading ? `<div class="bar indet"><i></i></div><p class="muted small">Received. Reading the app…</p>`
+      ${sheet.reading ? `<div class="bar indet"><i></i></div><p class="muted small">文件已收到，正在读取应用…</p>`
         : `<div class="bar"><i style="width:${pct}%"></i></div>
            <p class="muted small">${sheet.sent ? `${mb(sheet.sent)} of ${mb(sheet.size)} MB${eta}` : `Sending ${mb(sheet.size)} MB to BariStore…`}</p>`}`,
-    foot: `<button class="btn secondary" onclick="cancelUpload()">Cancel</button>`,
+    foot: `<button class="btn secondary" onclick="cancelUpload()">取消</button>`,
   };
 }
 function cancelUpload() { const xhr = sheet?.xhr; closeSheet(); xhr?.abort(); }
@@ -816,7 +817,7 @@ function localSheet(ipa) {
       <div class="muted small ell">${esc(ipa.bundle_id)}</div><div class="muted small">${esc(ipa.version)} · ${Math.round(ipa.size / 1e6)} MB</div></div>`,
     body: installOptionsHtml(ipa),
     foot: `<button class="btn" onclick="installLocal()">${installLabel(ipa, ipa.version)}</button>
-      ${hasLiveContainer(ipa) ? `<button class="btn secondary" onclick="installLocalToLc()">Install to LiveContainer</button>` : ""}`,
+      ${hasLiveContainer(ipa) ? `<button class="btn secondary" onclick="installLocalToLc()">安装到 LiveContainer</button>` : ""}`,
   };
 }
 async function installLocal() {
@@ -841,16 +842,16 @@ function myAppsView() {
     return `<div class="row">${iconHtml(i)}<div class="grow"><div class="ell" style="font-weight:600">${esc(i.name)}</div>
       <div class="ell muted small">${esc(i.version)}</div>
       ${left ? `<div class="left ${left.cls}">${left.text}</div>` : ""}
-      ${i.options.remove_extensions ? '<div class="chips"><span class="chip">No extensions</span></div>' : ""}</div>
-      <button class="pill" data-id="${esc(i.bundle_id)}" data-name="${esc(i.name)}" onclick="act('refresh',{bundle_id:this.dataset.id,name:this.dataset.name})">Refresh</button>
-      <button class="pill quiet" data-id="${esc(i.bundle_id)}" onclick="openSheet({kind:'appmenu',id:this.dataset.id})" aria-label="More">•••</button></div>`;
+      ${i.options.remove_extensions ? '<div class="chips"><span class="chip">无扩展</span></div>' : ""}</div>
+      <button class="pill" data-id="${esc(i.bundle_id)}" data-name="${esc(i.name)}" onclick="act('refresh',{bundle_id:this.dataset.id,name:this.dataset.name})">续签</button>
+      <button class="pill quiet" data-id="${esc(i.bundle_id)}" onclick="openSheet({kind:'appmenu',id:this.dataset.id})" aria-label="更多">•••</button></div>`;
   }).join("");
   const n = (S.updates || []).length + (S.self_update ? 1 : 0);
   return `<div class="wrap">
-    ${header("My Apps", `<button class="pill quiet" onclick="openSheet({kind:'updates'})">Updates${n ? `<span class="badge">${n}</span>` : ""}</button>
-      ${list.length ? `<button class="pill" onclick="act('refresh_all')">Refresh all</button>` : ""}`)}
-    <div class="card">${apps || `<div class="empty">Apps you install from BariStore appear here.<br>${freeTeam() ? "A free Apple ID keeps them for 7 days: refresh them before that." : "Refresh them before they expire."}</div>`}</div>
-    ${freeTeam() ? `<div class="small muted" style="text-align:center;margin-bottom:6px">A free Apple ID can have 3 of these apps at a time. BariStore itself runs in Minis and does not count.</div>` : ""}
+    ${header("我的应用", `<button class="pill quiet" onclick="openSheet({kind:'updates'})">Updates${n ? `<span class="badge">${n}</span>` : ""}</button>
+      ${list.length ? `<button class="pill" onclick="act('refresh_all')">全部续签</button>` : ""}`)}
+    <div class="card">${apps || `<div class="empty">通过 BariStore 安装的应用会显示在这里。<br>${freeTeam() ? "免费账号的签名有效期为七天，请在到期前续签。" : "请在到期前续签。"}</div>`}</div>
+    ${freeTeam() ? `<div class="small muted" style="text-align:center;margin-bottom:6px">免费账号可同时使用三个侧载应用。BariStore 在 Open Minis 中运行，不占名额。</div>` : ""}
     ${appIdsHtml()}
   </div>`;
 }
@@ -860,18 +861,18 @@ function updatesSheet() {
   const rows = ups.map((u) => `<div class="row">${iconHtml({ name: u.name, icon_url: u.icon_url })}
       <div class="grow"><div class="ell" style="font-weight:600">${esc(u.name)}</div>
       <div class="ell muted small">${(u.from || "").length + u.to.length > 22 ? esc(u.to) : `${esc(u.from || "?")} → ${esc(u.to)}`}</div></div>
-      <button class="pill" data-id="${esc(u.bundle_id)}" data-name="${esc(u.name)}" onclick="closeSheet();act('update_app',{bundle_id:this.dataset.id,name:this.dataset.name})">Update</button></div>`).join("");
+      <button class="pill" data-id="${esc(u.bundle_id)}" data-name="${esc(u.name)}" onclick="closeSheet();act('update_app',{bundle_id:this.dataset.id,name:this.dataset.name})">更新</button></div>`).join("");
   const self = S.self_update ? `<div class="row"><img src="logo.svg" alt="" width="56" height="56" style="border-radius:14px">
       <div class="grow"><div style="font-weight:600">BariStore</div><div class="muted small">A newer build is out (${esc(S.version)} now)</div></div>
-      <button class="pill" onclick="closeSheet();act('update')">Update</button></div>` : "";
-  const body = sheet.checking ? `<div class="empty">Checking your sources…<div class="bar indet"><i></i></div></div>`
+      <button class="pill" onclick="closeSheet();act('update')">更新</button></div>` : "";
+  const body = sheet.checking ? `<div class="empty">正在检查应用源…<div class="bar indet"><i></i></div></div>`
     : rows || self ? `<div class="card">${rows}${self}</div>`
     : `<div class="card"><div class="empty">No updates found.${sheet.error ? `<div class="note">${esc(sheet.error)}</div>` : ""}</div></div>`;
   return {
-    title: "Updates",
-    body: `${body}<p class="small muted">Each app follows its own source and track (My Apps › ••• › Beta updates).</p>`,
-    foot: `${ups.length > 1 && !sheet.checking ? `<button class="btn" onclick="closeSheet();act('update_all')">Update all</button>` : ""}
-      <button class="btn secondary" ${sheet.checking ? "disabled" : ""} onclick="checkUpdates()">Check for updates</button>`,
+    title: "更新",
+    body: `${body}<p class="small muted">每个应用按自己的来源和渠道更新，可在「我的应用 → ••• → 测试版更新」中设置。</p>`,
+    foot: `${ups.length > 1 && !sheet.checking ? `<button class="btn" onclick="closeSheet();act('update_all')">全部更新</button>` : ""}
+      <button class="btn secondary" ${sheet.checking ? "disabled" : ""} onclick="checkUpdates()">检查更新</button>`,
   };
 }
 async function checkUpdates() {
@@ -885,15 +886,15 @@ function appIdsHtml() {
   if (!S.setup.signed_in) return "";
   const ids = S.app_ids;
   if (!ids || !ids.list) {
-    return `<h2>App IDs</h2><div class="card"><div class="empty">${appIdsError
-      ? `${esc(appIdsError)}<br><button class="link" style="text-align:center" onclick="appIdsError='';render()">Try again</button>`
-      : "Loading your App IDs…"}</div></div>`;
+    return `<h2>App ID</h2><div class="card"><div class="empty">${appIdsError
+      ? `${esc(appIdsError)}<br><button class="link" style="text-align:center" onclick="appIdsError='';render()">重试</button>`
+      : "正在载入 App ID…"}</div></div>`;
   }
   const rows = ids.list.slice().sort((a, b) => a.expires - b.expires).map((a) => `<div class="row"><div class="grow">
       <div class="ell">${esc(a.title || a.name)}${a.note ? `<span class="tag">${esc(a.note)}</span>` : ""}</div><div class="ell muted small">${esc(a.identifier)}</div></div>
-      <div class="small muted" style="text-align:right">${a.app ? "" : '<div class="note" style="margin:0">Not on this device</div>'}${a.expires ? "until " + esc(dateText(a.expires)) : ""}</div></div>`).join("");
+      <div class="small muted" style="text-align:right">${a.app ? "" : '<div class="note" style="margin:0">未安装在本机</div>'}${a.expires ? "until " + esc(dateText(a.expires)) : ""}</div></div>`).join("");
   return `<h2>App IDs ${ids.free ? `<span class="muted small" style="font-weight:400">${ids.left} of ${ids.max} left</span>` : ""}</h2>
-    <div class="card">${rows || '<div class="empty">No App IDs yet.</div>'}</div>
+    <div class="card">${rows || '<div class="empty">暂无 App ID。</div>'}</div>
     <div class="small muted" style="text-align:center">Each app and each of its extensions needs one.${ids.free ? " They free up 7 days after they were made." : ""}</div>`;
 }
 function appMenuSheet(id) {
@@ -901,7 +902,7 @@ function appMenuSheet(id) {
   const left = timeLeft(i.expires);
   const lc = i.kind === "livecontainer" || i.kind === "livecontainer+sidestore";
   // increased_memory: in the app as signed; options: what its next signing asks Apple for.
-  const memory = i.increased_memory ? "On" : i.options.increased_memory ? "Asked for: comes with its next signing" : "Off";
+  const memory = i.increased_memory ? "开启" : i.options.increased_memory ? "已申请，下次签名时生效" : "关闭";
   const line = (k, v) => `<div class="row"><div class="grow muted">${k}</div><div style="text-align:right;max-width:65%;word-break:break-all" class="small">${v}</div></div>`;
   const ids = Object.values(i.ids || {});
   // Its source's tracks (stable, nightly, alpha…), when it has more than one.
@@ -909,30 +910,30 @@ function appMenuSheet(id) {
   const stable = (c) => c === "" || c === "stable";
   const tracks = offered.length > 1 ? offered.map((v) => v.channel) : [];
   const trackSeg = tracks.map((c) => `<button class="${c === i.channel || (stable(c) && stable(i.channel)) ? "on" : ""}" data-id="${esc(id)}" data-c="${esc(c)}"
-      onclick="setChannel(this.dataset.id, this.dataset.c)">${stable(c) ? "Off" : esc(c[0].toUpperCase() + c.slice(1))}</button>`).join("");
+      onclick="setChannel(this.dataset.id, this.dataset.c)">${stable(c) ? "关闭" : esc(c[0].toUpperCase() + c.slice(1))}</button>`).join("");
   return {
     title: i.name,
-    body: `${tracks.length ? `<h2>Beta updates</h2><div class="seg">${trackSeg}</div>
-      <div class="small muted">Updates offers the newest build of the chosen track. Off: stable releases only.</div>` : ""}
-      <h2>About this app</h2><div class="card">
-        ${line("Version", esc(i.version || "–"))}
-        ${line("Expires", left ? `${esc(dateText(i.expires))} (${left.text.toLowerCase()})` : "–")}
-        ${line("Increased Memory Limit", esc(memory))}
-        ${line("Extensions", i.options.remove_extensions ? "Removed" : "Kept")}
-        ${line("Installed from", i.source_url ? "Store" : "Added IPA")}
-        ${line(ids.length > 1 ? "App IDs" : "App ID", (ids.length ? ids : [i.bundle_id]).map(esc).join("<br>"))}
+    body: `${tracks.length ? `<h2>测试版更新</h2><div class="seg">${trackSeg}</div>
+      <div class="small muted">获取所选渠道的最新版本。关闭后只接收稳定版。</div>` : ""}
+      <h2>应用信息</h2><div class="card">
+        ${line("版本", esc(i.version || "–"))}
+        ${line("到期时间", left ? `${esc(dateText(i.expires))} (${left.text.toLowerCase()})` : "–")}
+        ${line("提高内存上限", esc(memory))}
+        ${line("扩展", i.options.remove_extensions ? "已移除" : "已保留")}
+        ${line("安装来源", i.source_url ? "商店" : "本地 IPA")}
+        ${line(ids.length > 1 ? "App ID" : "App ID", (ids.length ? ids : [i.bundle_id]).map(esc).join("<br>"))}
       </div>
       <div class="card">
-        ${i.increased_memory || i.options.increased_memory ? "" : `<div class="row"><button class="link" data-id="${esc(id)}" onclick="turnOnMemory(this.dataset.id)">Turn on Increased Memory Limit</button></div>`}
-        <div class="row"><button class="link" data-id="${esc(id)}" onclick="changeIcon(this.dataset.id)">Change icon</button></div>
-        ${i.custom_icon || i.options.icon ? `<div class="row"><button class="link" data-id="${esc(id)}" onclick="changeApp(this.dataset.id, { icon: '' }, 'its own icon')">Use its own icon again</button></div>` : ""}
+        ${i.increased_memory || i.options.increased_memory ? "" : `<div class="row"><button class="link" data-id="${esc(id)}" onclick="turnOnMemory(this.dataset.id)">申请提高内存上限</button></div>`}
+        <div class="row"><button class="link" data-id="${esc(id)}" onclick="changeIcon(this.dataset.id)">更换图标</button></div>
+        ${i.custom_icon || i.options.icon ? `<div class="row"><button class="link" data-id="${esc(id)}" onclick="changeApp(this.dataset.id, { icon: '' }, 'its own icon')">恢复应用图标</button></div>` : ""}
       </div>
       <div class="card">
-        <div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('refresh',{bundle_id:this.dataset.id,name:this.dataset.name})">Refresh</button></div>
-        <div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('jit',{bundle_id:this.dataset.id,name:this.dataset.name})">Open with JIT</button></div>
-        ${lc ? `<div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('lc_certificate',{bundle_id:this.dataset.id,name:this.dataset.name})">Give it the certificate</button></div>` : ""}
-        ${PAIRING_KINDS.includes(i.kind) ? `<div class="row"><button class="link" data-id="${esc(id)}" onclick="closeSheet();act('place_pairing',{bundle_id:this.dataset.id})">Give it the pairing file again</button></div>` : ""}
-        <div class="row"><button class="link bad" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="deleteApp(this.dataset.id, this.dataset.name)">Delete app</button></div>
+        <div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('refresh',{bundle_id:this.dataset.id,name:this.dataset.name})">续签</button></div>
+        <div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('jit',{bundle_id:this.dataset.id,name:this.dataset.name})">启用 JIT 并打开</button></div>
+        ${lc ? `<div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('lc_certificate',{bundle_id:this.dataset.id,name:this.dataset.name})">导入签名证书</button></div>` : ""}
+        ${PAIRING_KINDS.includes(i.kind) ? `<div class="row"><button class="link" data-id="${esc(id)}" onclick="closeSheet();act('place_pairing',{bundle_id:this.dataset.id})">重新导入配对文件</button></div>` : ""}
+        <div class="row"><button class="link bad" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="deleteApp(this.dataset.id, this.dataset.name)">删除应用</button></div>
       </div>`,
   };
 }
@@ -945,12 +946,12 @@ function changeApp(id, change, what) {
   ask({ title: i.ipa ? `Sign ${i.name} again?` : `Keep for ${i.name}'s next update?`,
     message: i.ipa ? `${i.name} is signed and installed again with ${what}. Its data and App IDs stay.`
       : `iOS reads this from the app's signature, so ${i.name} must be signed again for it, and BariStore no longer has its IPA. It gets ${what} with its next update; Install again on its page applies it now.`,
-    ok: i.ipa ? "Sign again" : "Keep it", run: async () => {
+    ok: i.ipa ? "重新签名" : "保留", run: async () => {
       const r = await act("app_options", { bundle_id: id, name: i.name, ...change });
       if (!r.ok || r.message !== "started") toast(r.message);
     } });
 }
-function turnOnMemory(id) { changeApp(id, { increased_memory: true }, "Increased Memory Limit"); }
+function turnOnMemory(id) { changeApp(id, { increased_memory: true }, "提高内存上限"); }
 function changeIcon(id) {
   pickIcon((r) => changeApp(id, { icon: r.icon }, "the new icon"));
 }
@@ -959,7 +960,7 @@ async function setChannel(id, channel) {
   if (!r.ok) toast(r.message);
 }
 function deleteApp(id, name) {
-  ask({ title: `Delete ${name}?`, message: `It is removed from this device with its data.`, ok: "Delete", danger: true,
+  ask({ title: `Delete ${name}?`, message: `It is removed from this device with its data.`, ok: "删除", danger: true,
     run: () => act("delete", { bundle_id: id, name }) });
 }
 
@@ -968,39 +969,39 @@ function optionsView() {
   const st = S.setup, set = S.settings;
   const theme = set.theme || "system";
   const seg = (v, l) => `<button class="${theme === v ? "on" : ""}" data-v="${v}" onclick="setTheme(this.dataset.v)">${l}</button>`;
-  const anisette = `<div class="row"><button class="link grow" style="padding:0" onclick="openAnisette()">Anisette server</button>
-      <div class="muted small ell" style="max-width:55%">${esc(set.anisette ? set.anisette.replace(/^https?:\/\//, "") : "Automatic")}</div></div>`;
+  const anisette = `<div class="row"><button class="link grow" style="padding:0" onclick="openAnisette()">Anisette 服务器</button>
+      <div class="muted small ell" style="max-width:55%">${esc(set.anisette ? set.anisette.replace(/^https?:\/\//, "") : "自动")}</div></div>`;
   return `<div class="wrap">
-    ${header("Options")}
-    <h2>Apple ID</h2>
+    ${header("选项")}
+    <h2>Apple 账号</h2>
     <div class="card">${st.signed_in ? `<div class="row"><div class="grow"><div class="ell">${esc(st.email)}</div><div class="muted small">${esc(st.team_name || st.team)}</div></div></div>
-      <div class="row"><button class="link" onclick="openCertificates()">Certificates</button></div>
+      <div class="row"><button class="link" onclick="openCertificates()">证书</button></div>
       ${anisette}
-      <div class="row"><button class="link bad" onclick="ask({title:'Sign out?', message:'BariStore forgets this Apple ID session. Installed apps stay.', ok:'Sign out', danger:true, run:()=>act('sign_out')})">Sign out</button></div>`
-      : `<div class="row"><div class="grow muted">Not signed in.</div><button class="pill" onclick="act('settings',{settings:{setup_done:false}})">Sign in</button></div>${anisette}`}</div>
-    <h2>Pairing</h2>
-    <div class="card"><div class="row"><div class="grow"><div>${st.paired ? "Paired" : "Not paired"}</div>
+      <div class="row"><button class="link bad" onclick="ask({title:'退出登录？', message:'将结束当前账号的登录会话，保留已安装的应用。', ok:'退出登录', danger:true, run:()=>act('sign_out')})">退出登录</button></div>`
+      : `<div class="row"><div class="grow muted">尚未登录。</div><button class="pill" onclick="act('settings',{settings:{setup_done:false}})">登录</button></div>${anisette}`}</div>
+    <h2>配对</h2>
+    <div class="card"><div class="row"><div class="grow"><div>${st.paired ? "已配对" : "尚未配对"}</div>
       <div class="muted small">${esc(st.device_name || "")}${st.devmode === false ? " · Developer Mode off" : ""}</div></div></div>
-      ${st.paired ? `<div class="row"><button class="link" onclick="exportPairing()">Export pairing file</button></div>` : ""}
-      <div class="row"><button class="link" onclick="act('pair')">Pair again</button></div></div>
-    <h2>Install options</h2>
+      ${st.paired ? `<div class="row"><button class="link" onclick="exportPairing()">导出配对文件</button></div>` : ""}
+      <div class="row"><button class="link" onclick="act('pair')">重新配对</button></div></div>
+    <h2>安装选项</h2>
     <div class="card">
-      ${toggleRow("remove_extensions", "Remove extensions", "Default for new installs: fewer App IDs, no widgets.", set.remove_extensions)}
-      ${toggleRow("increased_memory", "Increased Memory Limit", "Default for new installs.", set.increased_memory)}
+      ${toggleRow("remove_extensions", "移除扩展", "新安装时默认移除扩展，以减少 App ID 用量。应用小组件也将移除。", set.remove_extensions)}
+      ${toggleRow("increased_memory", "提高内存上限", "用于新安装的应用。", set.increased_memory)}
     </div>
-    <h2>Appearance</h2>
-    <div class="seg">${seg("system", "System")}${seg("light", "Light")}${seg("dark", "Dark")}</div>
-    <h2>About</h2>
+    <h2>外观</h2>
+    <div class="seg">${seg("system", "跟随系统")}${seg("light", "浅色")}${seg("dark", "深色")}</div>
+    <h2>关于</h2>
     <div class="card">
       <div class="row"><div class="grow">BariStore</div><div class="muted">${esc(S.version)}</div></div>
-      <div class="row"><button class="link" onclick="act('update')">Update BariStore</button></div>
-      <div class="row"><button class="link" onclick="showLog()">Log</button></div>
+      <div class="row"><button class="link" onclick="act('update')">更新 BariStore</button></div>
+      <div class="row"><button class="link" onclick="showLog()">日志</button></div>
       <div class="row"><button class="link" onclick="confirmClearCache()">Clear cache${mbText(cacheBytes)}</button></div>
       <div class="row"><button class="link bad" onclick="confirmClearIpas()">Clear stored IPAs${mbText(ipaBytes)}</button></div>
-      <div class="row"><button class="link bad" onclick="ask({title:'Reset BariStore?', message:'BariStore forgets the Apple ID session, the pairing, sources, settings and its app list, and starts setup again. Apps stay on the device.', ok:'Reset', danger:true, run:reset})">Reset BariStore</button></div>
-      <div class="row"><button class="link bad" onclick="quit()">Quit BariStore</button></div>
+      <div class="row"><button class="link bad" onclick="ask({title:'重置 BariStore？', message:'将清除登录状态、配对、来源、设置和应用列表，重新设置 BariStore。已安装的应用会保留。', ok:'重置', danger:true, run:reset})">重置 BariStore</button></div>
+      <div class="row"><button class="link bad" onclick="quit()">退出 BariStore</button></div>
     </div>
-    <p class="small muted" style="text-align:center">MIT licence. No accounts, no analytics: BariStore talks only to Apple, the anisette server and the sources you add.</p>
+    <p class="small muted" style="text-align:center">采用 MIT 许可证。BariStore 仅与 Apple、Anisette 服务器和你添加的应用源通信。</p>
   </div>`;
 }
 /** Options › Anisette server (also the gear on setup's Apple ID step): Automatic, or one server kept, picked
@@ -1019,31 +1020,31 @@ function anisetteSheet() {
   const error = (at) => sheet.error && sheet.errorAt === at ? `<div class="notice bad">${esc(sheet.error)}</div>` : "";
   const row = (url, own) => {
     const http = url.startsWith("http://");
-    const note = sheet.busy === url ? "Checking the server…" : own ? (http ? "Added by you · not secure (HTTP)" : "Added by you") : "BariStore's";
+    const note = sheet.busy === url ? "正在检查服务器…" : own ? (http ? "自定义 · 未加密（HTTP）" : "自定义") : "BariStore's";
     return `<div class="choice ${chosen === url ? "on" : ""}" data-url="${esc(url)}" onclick="chooseAnisette(this.dataset.url)">
       <div class="radio"></div><div class="grow"><div class="ell" style="font-weight:600">${esc(url.replace(/^https?:\/\//, ""))}</div>
       <div class="small ${http && own ? "note" : "muted"}" style="margin:0">${note}</div></div>
-      ${own ? `<button class="pill quiet" data-url="${esc(url)}" onclick="event.stopPropagation();removeAnisette(this.dataset.url)">Remove</button>` : ""}</div>`;
+      ${own ? `<button class="pill quiet" data-url="${esc(url)}" onclick="event.stopPropagation();removeAnisette(this.dataset.url)">移除</button>` : ""}</div>`;
   };
   const added = anisetteAdded();
   return {
-    title: "Anisette server",
-    body: `<p class="muted small">Apple asks for device-identity data (anisette) at sign-in. A server makes it from a random identifier: it never sees your Apple ID or password.</p>
-      <div class="seg"><button class="${select ? "" : "on"}" onclick="anisetteMode('auto')">Automatic</button>
-        <button class="${select ? "on" : ""}" onclick="anisetteMode('select')">Select Anisette Server</button></div>
-      ${!select ? `<p class="muted small">BariStore tries its servers in turn until Apple accepts one.</p>${error("mode")}` : `
-        ${chosen ? "" : `<p class="muted small">Pick one. Until then BariStore stays on Automatic.</p>`}
-        <h2>BariStore's servers</h2>${(S.anisette_defaults || []).map((u) => row(u, false)).join("")}
-        ${added.length ? `<h2>Your servers</h2>${added.map((u) => row(u, true)).join("")}` : ""}
+    title: "Anisette 服务器",
+    body: `<p class="muted small">Apple 登录时需要设备身份数据。Anisette 服务器根据随机标识生成这些数据，不会收到你的 Apple 账号和密码。</p>
+      <div class="seg"><button class="${select ? "" : "on"}" onclick="anisetteMode('auto')">自动</button>
+        <button class="${select ? "on" : ""}" onclick="anisetteMode('select')">选择 Anisette 服务器</button></div>
+      ${!select ? `<p class="muted small">BariStore 会依次尝试可用服务器。</p>${error("mode")}` : `
+        ${chosen ? "" : `<p class="muted small">选择服务器，或保持自动选择。</p>`}
+        <h2>内置服务器</h2>${(S.anisette_defaults || []).map((u) => row(u, false)).join("")}
+        ${added.length ? `<h2>我的服务器</h2>${added.map((u) => row(u, true)).join("")}` : ""}
         ${error("pick")}
-        <h2>Add your own</h2>
+        <h2>添加自定义服务器</h2>
         <input class="field" id="anisette" type="url" autocapitalize="none" spellcheck="false" placeholder="https://ani.example.com"
           value="${esc(sheet.adding)}" oninput="sheet.adding=this.value">
-        ${sheet.http ? `<div class="notice">This address uses HTTP, which is not secure: anyone on the network can read and change what the server sends. Use https:// if the server offers it.
-          <button class="btn danger" onclick="addAnisette(true)">Add anyway</button></div>` : ""}
+        ${sheet.http ? `<div class="notice">此地址使用 HTTP。同一网络上的人可能读取或更改传输内容。若服务器支持，请使用 HTTPS。
+          <button class="btn danger" onclick="addAnisette(true)">继续添加</button></div>` : ""}
         ${error("add")}
-        <button class="btn secondary" ${sheet.busy ? "disabled" : ""} onclick="addAnisette(false)">${sheet.busy === "add" ? "Checking the server…" : "Add server"}</button>`}
-      ${S.setup.signed_in ? `<p class="small muted">Used from the next sign-in.</p>` : ""}`,
+        <button class="btn secondary" ${sheet.busy ? "disabled" : ""} onclick="addAnisette(false)">${sheet.busy === "add" ? "正在检查服务器…" : "添加服务器"}</button>`}
+      ${S.setup.signed_in ? `<p class="small muted">下次登录时生效。</p>` : ""}`,
   };
 }
 /** Automatic is saved at once; Select shows the servers, and the setting changes with the first pick. */
@@ -1088,7 +1089,7 @@ function setTheme(t) { applyTheme(t); S.settings.theme = t; render(); act("setti
 async function exportPairing() {
   const r = await act("export_pairing");
   if (!r.ok) { toast(r.message); return; }
-  openSheet({ kind: "share", file: r.file, title: "Pairing file",
+  openSheet({ kind: "share", file: r.file, title: "配对文件",
     note: `SideStore, StikDebug and other tools use this file to reach this device. Keep it private.` });
 }
 /** The share sheet for a file from BariStore (Save to Files, AirDrop, another app). Called
@@ -1117,14 +1118,14 @@ async function openCertificates() {
 function certsSheet() {
   const rows = (sheet.list || []).map((c) => `<div class="row"><div class="grow"><div class="ell">${esc(c.name)}</div>
       <div class="muted small">${c.expires ? "until " + esc(dateText(c.expires, true)) : ""}${c.current ? `${c.expires ? " · " : ""}BariStore signs with it` : ""}</div></div>
-      <button class="pill quiet" data-serial="${esc(c.serial)}" data-name="${esc(c.name)}" onclick="revokeCert(this.dataset.serial, this.dataset.name)">Revoke</button></div>`).join("");
+      <button class="pill quiet" data-serial="${esc(c.serial)}" data-name="${esc(c.name)}" onclick="revokeCert(this.dataset.serial, this.dataset.name)">撤销</button></div>`).join("");
   return {
-    title: "Certificates",
-    body: `<p class="muted small">Your Apple ID's development certificates. It has room for only a few: when an install says it is full, revoke one you no longer use here.</p>
-      <div class="card">${sheet.error ? `<div class="empty">${esc(sheet.error)}</div>` : !sheet.list ? '<div class="empty">Loading…</div>'
-        : rows || '<div class="empty">None yet: BariStore makes one with the first install.</div>'}</div>`,
-    foot: `<button class="btn secondary" onclick="closeSheet();act('export_certificate')">Export BariStore's certificate (.p12)</button>
-      <button class="btn secondary" onclick="pickP12()">Import a certificate (.p12)</button>`,
+    title: "证书",
+    body: `<p class="muted small">Apple 账号的开发证书数量有限。安装时如提示已满，可在此撤销不再使用的证书。</p>
+      <div class="card">${sheet.error ? `<div class="empty">${esc(sheet.error)}</div>` : !sheet.list ? '<div class="empty">正在载入…</div>'
+        : rows || '<div class="empty">暂无证书。首次安装时会申请开发证书。</div>'}</div>`,
+    foot: `<button class="btn secondary" onclick="closeSheet();act('export_certificate')">导出 BariStore 证书（.p12）</button>
+      <button class="btn secondary" onclick="pickP12()">导入证书（.p12）</button>`,
   };
 }
 /** Import: a .p12 exported by BariStore on another device, and its password. */
@@ -1139,7 +1140,7 @@ function pickP12() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => openSheet({ kind: "p12", name: file.name, base64: String(reader.result).split(",")[1] || "" });
-    reader.onerror = () => toast("That file cannot be read.");
+    reader.onerror = () => toast("无法读取此文件。");
     reader.readAsDataURL(file);
   });
   input.addEventListener("cancel", () => input.remove());
@@ -1147,11 +1148,11 @@ function pickP12() {
 }
 function p12Sheet() {
   return {
-    title: "Import a certificate",
+    title: "导入证书",
     body: `<p class="ell" style="font-weight:600">${esc(sheet.name)}</p>
-      <p class="muted small">The password BariStore showed when it exported the file.</p>
-      <input class="field" id="p12pass" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Password">`,
-    foot: `<button class="btn" onclick="importP12()">Import</button>`,
+      <p class="muted small">输入导出该证书时显示的密码。</p>
+      <input class="field" id="p12pass" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="密码">`,
+    foot: `<button class="btn" onclick="importP12()">导入</button>`,
   };
 }
 function importP12() {
@@ -1161,16 +1162,19 @@ function importP12() {
   act("import_certificate", { base64, password });
 }
 function revokeCert(serial, name) {
-  ask({ title: `Revoke ${name}?`, message: "Apps signed with it stop opening until they are installed again.", ok: "Revoke", danger: true,
+  ask({ title: `Revoke ${name}?`, message: "用它签名的应用需要重新安装才能打开。", ok: "撤销", danger: true,
     run: async () => { await act("revoke_certificate", { serial }); } });
 }
-async function reset() { await act("reset"); tab = "featured"; sheet = null; render(); toast("BariStore is reset."); }
+async function reset() { await act("reset"); tab = "featured"; sheet = null; render(); toast("已重置 BariStore。"); }
 async function quit() {
   await act("quit");
   document.body.classList.remove("locked");
   $("#tabs").hidden = true;
-  $("#root").innerHTML = `<div class="wrap"><div class="empty" style="padding-top:30vh"><img src="logo.svg" alt="" width="56"><p>BariStore is closed.<br>Close this page. Type <b>baristore</b> in Minis to open it again.</p></div></div>`;
+  $("#root").innerHTML = `<div class="wrap"><div class="empty" style="padding-top:30vh"><img src="logo.svg" alt="" width="56"><p>BariStore 已关闭。<br>关闭本页后，在 Open Minis 输入 <b>baristore</b> 即可再次打开。</p></div></div>`;
   S = null;
+}
+function confirmQuit() {
+  ask({title:"退出 BariStore？", message:"可在 Open Minis 输入 baristore 再次打开商店。", ok:"退出", danger:true, run:quit});
 }
 let cacheBytes = null, ipaBytes = null;
 const mbText = (bytes) => bytes != null ? ` <span class="muted small">(${Math.round(bytes / 1e6)} MB)</span>` : "";
@@ -1178,21 +1182,21 @@ async function loadCacheSize() { const r = await act("cache_size"); if (r.ok) { 
 async function clearFiles(action) { const r = await act(action); toast(r.message); loadCatalog(); loadCacheSize(); }
 /** Clear cache keeps the IPAs installed apps are signed from; Clear stored IPAs deletes only those. */
 function confirmClearCache() {
-  ask({ title: "Clear the cache?", message: "Deletes pictures, the copy of the catalog and downloads no installed app needs. Installed apps and their stored IPAs stay.",
-    ok: "Clear cache", run: () => clearFiles("clear_cache") });
+  ask({ title: "清理缓存？", message: "清理图片、目录缓存和无用下载，保留已安装应用及其 IPA。",
+    ok: "清理缓存", run: () => clearFiles("clear_cache") });
 }
 function confirmClearIpas() {
-  ask({ title: "Clear stored IPAs?", message: "Deletes the IPA BariStore keeps for each installed app. The apps stay, but without their IPA: Increased Memory Limit or a new icon waits for the next update, a new certificate downloads the app again, and an IPA you added must be added again.",
-    ok: "Clear stored IPAs", danger: true, run: () => clearFiles("clear_ipas") });
+  ask({ title: "清理已保存的 IPA？", message: "Deletes the IPA BariStore keeps for each installed app. The apps stay, but without their IPA: Increased Memory Limit or a new icon waits for the next update, a new certificate downloads the app again, and an IPA you added must be added again.",
+    ok: "清理已保存的 IPA", danger: true, run: () => clearFiles("clear_ipas") });
 }
 async function showLog(checks) {
-  openSheet({ kind: "log", text: checks ? "Running checks (network, tunnel, Apple sign-in)…" : "Loading…" });
+  openSheet({ kind: "log", text: checks ? "正在检查网络、设备连接和 Apple 登录…" : "正在载入…" });
   const r = await act(checks ? "checks" : "log");
   if (sheet?.kind === "log") { sheet.text = r.message; renderSheet(); }
 }
 async function copyLog() {
-  try { await navigator.clipboard.writeText(sheet.text); toast("Copied. Paste it where you asked for help."); }
-  catch (e) { const t = $(".sheet textarea"); t.focus(); t.select(); toast("Selected: tap Copy."); }
+  try { await navigator.clipboard.writeText(sheet.text); toast("已复制日志。"); }
+  catch (e) { const t = $(".sheet textarea"); t.focus(); t.select(); toast("已选中，请轻点「复制」。"); }
 }
 
 // ---------------------------------------------------------------- sheets
@@ -1208,25 +1212,25 @@ function taskSheet(task) {
   const pairing = S.pairing_waiting && !task.done;
   return {
     title: task.title, closable: task.done,
-    body: `${code && !task.done ? `<div class="muted small" style="text-align:center;margin-top:12px">Pairing code</div><div class="code">${esc(code.slice(0, 3))} ${esc(code.slice(3))}</div>` : ""}
-      ${task.error ? `<div class="notice bad" style="white-space:pre-wrap">${esc(task.error)}</div>` : `<p>${esc(task.step || "Working…")}</p>`}
+    body: `${code && !task.done ? `<div class="muted small" style="text-align:center;margin-top:12px">配对码</div><div class="code">${esc(code.slice(0, 3))} ${esc(code.slice(3))}</div>` : ""}
+      ${task.error ? `<div class="notice bad" style="white-space:pre-wrap">${esc(task.error)}</div>` : `<p>${esc(task.step || "正在处理…")}</p>`}
       ${task.done && task.next?.share?.password ? `<div class="secret">${esc(task.next.share.password)}</div>` : ""}
       ${task.done ? "" : `<div class="bar ${pct == null ? "indet" : ""}"><i style="width:${pct ?? 35}%"></i></div>`}
       ${pairing && !code ? pairingHow() : ""}`,
-    foot: task.done ? `${task.error && task.retry ? `<button class="btn" onclick="retry()">Try again</button>` : ""}
+    foot: task.done ? `${task.error && task.retry ? `<button class="btn" onclick="retry()">重试</button>` : ""}
       ${!task.error && task.next ? `<button class="btn" onclick="nextStep()">${esc(task.next.label)}</button>` : ""}
-      <button class="btn ${task.error || task.next ? "secondary" : ""}" onclick="act('dismiss')">${task.error ? "Close" : "Done"}</button>` : "",
+      <button class="btn ${task.error || task.next ? "secondary" : ""}" onclick="act('dismiss')">${task.error ? "关闭" : "完成"}</button>` : "",
   };
 }
 function questionSheet(q) {
   const code = q.kind === "code";
   const body = q.kind === "choice"
-    ? q.options.map((o) => `<button class="btn ${o === "Cancel" ? "secondary" : ""}" data-v="${esc(o)}" onclick="answer(${q.id}, this.dataset.v)">${esc(o)}</button>`).join("")
+    ? q.options.map((o) => `<button class="btn ${o === "取消" ? "secondary" : ""}" data-v="${esc(o)}" onclick="answer(${q.id}, this.dataset.v)">${esc(o)}</button>`).join("")
     : `<input class="field" id="answer" inputmode="${code ? "numeric" : "text"}" autocomplete="one-time-code" maxlength="${code ? 6 : 200}"
          style="font-size:28px;text-align:center;letter-spacing:.3em" oninput="if(${code}&&this.value.length===6)answer(${q.id},this.value)">
-       <button class="btn" onclick="answer(${q.id}, $('#answer').value)">Continue</button>
-       ${(q.options || []).includes("sms") ? `<button class="btn secondary" onclick="answer(${q.id}, 'sms')">No code? Send a text message</button>` : ""}
-       <button class="btn secondary" onclick="answer(${q.id}, null)">Cancel</button>`;
+       <button class="btn" onclick="answer(${q.id}, $('#answer').value)">继续</button>
+       ${(q.options || []).includes("sms") ? `<button class="btn secondary" onclick="answer(${q.id}, 'sms')">未收到验证码？改用短信</button>` : ""}
+       <button class="btn secondary" onclick="answer(${q.id}, null)">取消</button>`;
   return { title: q.title, body: `<p class="muted">${esc(q.message)}</p>${body}` };
 }
 function sheetParts() {
@@ -1243,17 +1247,17 @@ function sheetParts() {
     case "confirm": return { key: "confirm", closable: true, title: sheet.title,
       body: `<p class="muted">${esc(sheet.message)}</p>`,
       foot: `<button class="btn ${sheet.danger ? "danger" : ""}" onclick="confirmed()">${esc(sheet.ok)}</button>
-        <button class="btn secondary" onclick="closeSheet()">Cancel</button>` };
-    case "log": return { key: "log", closable: true, title: "Log",
-      body: `<p class="muted small">No password, token or key is in here.</p><textarea class="log" readonly>${esc(sheet.text)}</textarea>`,
-      foot: `<button class="btn" onclick="copyLog()">Copy</button><button class="btn secondary" onclick="showLog(true)">Run checks</button>` };
+        <button class="btn secondary" onclick="closeSheet()">取消</button>` };
+    case "log": return { key: "log", closable: true, title: "日志",
+      body: `<p class="muted small">日志不包含密码、令牌或私钥。</p><textarea class="log" readonly>${esc(sheet.text)}</textarea>`,
+      foot: `<button class="btn" onclick="copyLog()">复制</button><button class="btn secondary" onclick="showLog(true)">运行检查</button>` };
     case "picking": return { key: "picking", closable: true, ...pickingSheet() };
     case "upload": return { key: "upload", ...uploadSheet() };
     case "local": return { key: "local", closable: true, ...localSheet(sheet.ipa) };
     case "certs": return { key: "certs", closable: true, ...certsSheet() };
     case "p12": return { key: "p12", closable: true, ...p12Sheet() };
     case "share": return { key: "share", closable: true, title: sheet.title, body: `<p class="muted">${esc(sheet.note)}</p>`,
-      foot: `<button class="btn" onclick="shareFile(sheet.file)">Share</button>` };
+      foot: `<button class="btn" onclick="shareFile(sheet.file)">分享</button>` };
   }
   return null;
 }
@@ -1271,7 +1275,7 @@ function renderSheet() {
   const sh = bg.firstChild;
   const focused = document.activeElement && sh.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
   if (sh.dataset.key === p.key && focused) return; // never re-render under typing hands
-  const html = `<div class="sheet-head">${p.head || `<h2>${esc(p.title)}</h2>`}${p.closable ? '<button class="sheet-close" onclick="closeSheet()" aria-label="Close">✕</button>' : ""}</div>
+  const html = `<div class="sheet-head">${p.head || `<h2>${esc(p.title)}</h2>`}${p.closable ? '<button class="sheet-close" onclick="closeSheet()" aria-label="关闭">✕</button>' : ""}</div>
     <div class="sheet-body">${p.body || ""}</div>${p.foot ? `<div class="sheet-foot">${p.foot}</div>` : ""}`;
   if (sh.dataset.html === html) return;
   const scroll = sh.dataset.key === p.key ? sh.querySelector(".sheet-body")?.scrollTop || 0 : 0;
@@ -1306,7 +1310,7 @@ function render() {
   }
   tabs.hidden = setup;
   const nav = ["featured", "apps", "options"].map((t) =>
-    `<button class="${tab === t ? "on" : ""}" data-t="${t}" onclick="switchTab(this.dataset.t)">${tabIcons[t]}${t === "featured" ? "Featured" : t === "apps" ? "My Apps" : "Options"}</button>`).join("");
+    `<button class="${tab === t ? "on" : ""}" data-t="${t}" onclick="switchTab(this.dataset.t)">${tabIcons[t]}${t === "featured" ? "精选" : t === "apps" ? "我的应用" : "选项"}</button>`).join("");
   if (tabs.dataset.html !== nav) { tabs.innerHTML = nav; tabs.dataset.html = nav; }
   renderSheet();
   loadAppIds();
@@ -1327,7 +1331,7 @@ async function loadAppIds(forSheet) {
   appIdsLoading = true;
   const r = await act("app_ids");
   appIdsLoading = false;
-  if (!r.ok) { appIdsError = r.message || "Could not load the App IDs."; render(); }
+  if (!r.ok) { appIdsError = r.message || "无法载入 App ID。"; render(); }
 }
 let lastState = "", failures = 0, boot = null, polling = false;
 async function poll() {
@@ -1358,10 +1362,10 @@ function stopped(on) {
   el.className = "sheet-bg";
   el.style.alignItems = "center";
   el.innerHTML = `<div class="card pad" style="max-width:340px;margin:16px;text-align:center">
-    <img src="logo.svg" alt="" width="56"><h2 style="margin:10px 0 6px">${long ? "BariStore stopped" : "Reconnecting…"}</h2>
+    <img src="logo.svg" alt="" width="56"><h2 style="margin:10px 0 6px">${long ? "BariStore 已停止" : "正在重新连接…"}</h2>
     <p class="muted small">${long ? "Type <b>baristore</b> in Minis's terminal to start it again. This page then works again by itself."
-      : "BariStore is starting again."}</p>
-    ${long ? '<button class="btn" onclick="location.reload()">Try again</button>' : '<div class="bar indet"><i></i></div>'}</div>`;
+      : "BariStore 正在重新启动。"}</p>
+    ${long ? '<button class="btn" onclick="location.reload()">重试</button>' : '<div class="bar indet"><i></i></div>'}</div>`;
 }
 async function loadCatalog() {
   try { C = await api("/api/catalog"); } catch (e) { return; }

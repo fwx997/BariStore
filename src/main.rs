@@ -24,6 +24,7 @@ const USAGE: &str = "BariStore · Open Minis
   baristore                    打开商店
   baristore --ipa 文件.ipa      安装三合一
   baristore log                查看日志
+  baristore refresh            续签 BariStore 中的全部应用
   baristore update             更新 BariStore
   baristore --version          查看版本
 
@@ -77,6 +78,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     }
     match args.first().map(String::as_str) {
         None => serve().await,
+        Some("refresh") if args.len() == 1 => refresh().await,
         Some("update") => {
             // Progress stays on one line: "\r" goes back to its start.
             let on_line = std::sync::atomic::AtomicBool::new(false);
@@ -97,8 +99,8 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                 println!();
             }
             match outcome? {
-                update::Outcome::UpToDate => println!("BariStore {} is the newest build.", env!("CARGO_PKG_VERSION")),
-                update::Outcome::Updated(version) => println!("Updated to {version}. Type baristore to open the store."),
+                update::Outcome::UpToDate => println!("BariStore {} 已是当前版本。", env!("CARGO_PKG_VERSION")),
+                update::Outcome::Updated(version) => println!("已更新到 {version}，输入 baristore 打开商店。"),
             }
             Ok(())
         }
@@ -117,6 +119,35 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             Ok(())
         }
         _ => Err(format!("无法识别的参数。\n{USAGE}")),
+    }
+}
+
+/// Run the same refresh as My Apps without opening a new store window.
+async fn refresh() -> Result<(), String> {
+    let _guard = recovery::profile_lock()?;
+    let store = app::App::new();
+    let _keep = minis::KeepAlive::speech();
+    let job = store.refresh_all();
+    tokio::pin!(job);
+    let mut last = String::new();
+    loop {
+        tokio::select! {
+            result = &mut job => {
+                let message = result.as_deref().unwrap_or_else(|e| e.as_str());
+                say(message);
+                let _ = minis::notify("BariStore · 续签", message).await;
+                return result.map(|_| ());
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(350)) => {
+                let state = store.snapshot();
+                if let Some(id) = state["question"]["id"].as_u64() {
+                    store.answer(id, None);
+                    say("本次续签需要在商店内确认。请打开「我的应用」继续。");
+                }
+                let step = state["task"]["step"].as_str().unwrap_or("");
+                if !step.is_empty() && step != last { say(step); last = step.into(); }
+            }
+        }
     }
 }
 
@@ -272,9 +303,9 @@ fn supervise() -> ExitCode {
     let me = std::process::id();
     let running = Running::load().filter(|r| ping(r.port, &r.token, std::time::Duration::from_secs(3)).is_some());
     if let Some(r) = running.as_ref().filter(|r| r.supervisor != me && alive(r.supervisor)) {
-        say("BariStore is already running.");
+        say("BariStore 已在运行。");
         if !minis::open(&format!("http://127.0.0.1:{}/{}/", r.port, r.token)) {
-            say(&format!("Open this address in Minis's browser: http://127.0.0.1:{}/{}/", r.port, r.token));
+            say(&format!("请在 Open Minis 浏览器打开 http://127.0.0.1:{}/{}/", r.port, r.token));
         }
         return ExitCode::SUCCESS;
     }
@@ -290,12 +321,12 @@ fn supervise() -> ExitCode {
     };
     let url = format!("http://127.0.0.1:{port}/{token}/");
     let Ok(exe) = std::env::current_exe() else {
-        say("baristore: cannot find its own file");
+        say("找不到 BariStore 可执行文件。");
         return ExitCode::FAILURE;
     };
     say(&format!("BariStore {}", env!("CARGO_PKG_VERSION")));
     if !app::minis_ok() {
-        say("Note: this is not Open Minis 1.16+ (no minis-bonjour): pairing will not work here.");
+        say("当前终端缺少 minis-bonjour。设备配对需要 Open Minis 1.16 或更高版本。");
     }
     let (quit_tx, quit_rx) = std::sync::mpsc::channel::<()>();
     let log_exe = exe.clone();
@@ -313,7 +344,7 @@ fn supervise() -> ExitCode {
                 "log" | "baristore log" => {
                     let _ = std::process::Command::new(&log_exe).arg("log").stdin(std::process::Stdio::null()).status();
                 }
-                _ => say("BariStore is running here: Return quits it, log prints its log."),
+                _ => say("按回车退出，输入 log 查看日志。"),
             }
             line.clear();
         }
@@ -322,9 +353,9 @@ fn supervise() -> ExitCode {
     if let Some(old) = running.filter(|r| r.supervisor != me && alive(r.server)) {
         opened = true;
         if !minis::open(&url) {
-            say(&format!("Open this address in Minis's browser: {url}"));
+            say(&format!("请在 Open Minis 浏览器打开 {url}"));
         }
-        say("Taking over the BariStore that is still running.");
+        say("正在接回原有 BariStore 会话。");
         while ping(port, &token, std::time::Duration::from_secs(5)) == Some(true) {
             if quit_asked(&quit_rx, std::time::Duration::from_secs(2)) {
                 return ExitCode::SUCCESS;
@@ -362,14 +393,14 @@ fn supervise() -> ExitCode {
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) if own_group => {
-                say(&format!("baristore: cannot start the store in its own process group ({e})"));
+                say(&format!("无法在独立进程组中打开 BariStore（{e}）。"));
                 own_group = false;
                 continue;
             }
             Err(e) => {
                 // In the background iOS may refuse memory for a new process
                 // for a while: keep trying.
-                say(&format!("baristore: cannot start the store ({e}); trying again"));
+                say(&format!("无法打开 BariStore（{e}），正在重试。"));
                 if quit_asked(&quit_rx, std::time::Duration::from_secs(5)) {
                     return ExitCode::SUCCESS;
                 }
@@ -381,24 +412,24 @@ fn supervise() -> ExitCode {
             opened = true;
             // The page polls until the server answers, so it can open now.
             if !minis::open(&url) {
-                say(&format!("Open this address in Minis's browser: {url}"));
+                say(&format!("请在 Open Minis 浏览器打开 {url}"));
             }
         }
         if !hinted {
             hinted = true;
-            say("The store is open.");
-            say("To quit: press Return here (or Ctrl-C), or Options › Quit in the store.");
+            say("商店已打开。");
+            say("可在此按回车或 Ctrl-C，也可在商店中轻点「退出」。");
         }
         let status = match watch(&mut child, port, &token, &quit_rx) {
             End::Quit => {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = std::fs::remove_file(state::path("running"));
-                say("BariStore closed. Type baristore to open it again.");
+                say("BariStore 已关闭，输入 baristore 可再次打开。");
                 return ExitCode::SUCCESS;
             }
             End::Hung => {
-                say("BariStore stopped answering; starting it again.");
+                say("BariStore 暂无响应，正在重启。");
                 None
             }
             End::Exited(status) => Some(status),
@@ -406,12 +437,12 @@ fn supervise() -> ExitCode {
         match status.and_then(|s| s.code()) {
             Some(0) => {
                 let _ = std::fs::remove_file(state::path("running"));
-                say("BariStore closed. Type baristore to open it again.");
+                say("BariStore 已关闭，输入 baristore 可再次打开。");
                 return ExitCode::SUCCESS;
             }
             // The new build is in place of the old file: the next run of
             // the loop starts it at the same address.
-            Some(UPDATED) => say("BariStore updated; starting the new build."),
+            Some(UPDATED) => say("BariStore 已更新，正在打开新版。"),
             _ => {
                 let now = std::time::Instant::now();
                 crashes.retain(|t| now.duration_since(*t).as_secs() < 60);
@@ -420,7 +451,7 @@ fn supervise() -> ExitCode {
                     // In the log too: "signal: 6 (SIGABRT)" with server.out's
                     // "memory allocation … failed" is iOS's memory running out.
                     logf!("supervisor: the server stopped ({status}); starting it again");
-                    say(&format!("BariStore stopped ({status}); starting it again."));
+                    say(&format!("BariStore 已退出（{status}），正在重启。"));
                 }
                 // In the background iOS may refuse memory for a while: wait
                 // longer when it keeps failing.

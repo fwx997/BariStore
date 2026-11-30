@@ -64,7 +64,7 @@ impl std::fmt::Display for LoginError {
                 "Apple asked for a code by text message but did not send one ({why}), whichever client BariStore \
                  signed in as. Wait a while and try again, or sign in with this Apple ID on an iPhone, iPad or Mac \
                  once: Apple then shows the code there"),
-            LoginError::Cancelled => write!(f, "sign-in cancelled"),
+            LoginError::Cancelled => write!(f, "已取消登录"),
             LoginError::Other(why) => write!(f, "{why}"),
         }
     }
@@ -648,8 +648,8 @@ pub async fn login(email: &str, password: &str, ask: &CodeAsker, status: &(dyn F
             };
             let host = server.trim_start_matches("https://");
             attempts += 1;
-            status(if attempts == 1 { "Signing in to Apple".into() }
-                   else { format!("Signing in to Apple (attempt {attempts})") });
+            status(if attempts == 1 { "正在登录 Apple".into() }
+                   else { format!("正在登录 Apple（第 {attempts} 次尝试）") });
             logf!("gsa: trying {host} as {} ({})", claim.name(), gs.info.client_info);
             match login_on(&gs, &email, password, ask).await {
                 Ok(account) => {

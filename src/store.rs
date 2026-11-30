@@ -631,8 +631,9 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
         done += chunk.len() as u64;
         progress(done, total);
     }
-    drop(file);
     let fail = |e: String| { let _ = std::fs::remove_file(&partial); Err(e) };
+    if let Err(e) = file.sync_all() { return fail(format!("无法保存下载的文件（{e}）。")); }
+    drop(file);
     if v.size > 0 && done != v.size {
         return fail(format!("download incomplete ({done} of {} bytes)", v.size));
     }

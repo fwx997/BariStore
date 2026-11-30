@@ -384,6 +384,10 @@ fn load_key() -> Option<RsaPrivateKey> {
 /// Find a certificate already held by BariStore in this Apple developer team.
 pub fn saved_certificate(certs: &[Dictionary]) -> Option<DevCert> {
     let key = load_key()?;
+    matching_certificate(certs, &key)
+}
+
+pub fn matching_certificate(certs: &[Dictionary], key: &RsaPrivateKey) -> Option<DevCert> {
     let public = key.to_public_key().to_pkcs1_der().ok()?;
     certs.iter().find_map(|row| {
         let der = row.get("certContent")?.as_data()?;

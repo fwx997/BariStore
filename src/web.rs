@@ -243,7 +243,8 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
             respond(&mut stream, "200 OK", "application/json", s.as_bytes()).await
         }
         ("GET", "/api/state") => {
-            let s = app.snapshot().to_string();
+            let state = if crate::recovery::active() { app.recovery_snapshot() } else { app.snapshot() };
+            let s = state.to_string();
             respond(&mut stream, "200 OK", "application/json", s.as_bytes()).await
         }
         ("GET", "/api/catalog") => {

@@ -1,0 +1,92 @@
+"""Exercise the actual ARM64 CLI, loopback page, cancellation and retry under qemu."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+
+def fixture(path):
+    bundles = {"": "com.kdt.livecontainer", "Frameworks/SideStoreApp.framework/": "com.SideStore.SideStore",
+               "Frameworks/SideInstallerApp.framework/": "com.frizzlem.sideinstaller"}
+    with zipfile.ZipFile(path, "w") as out:
+        for folder, bundle in bundles.items():
+            out.writestr("Payload/LiveContainer.app/" + folder + "Info.plist", plistlib.dumps({
+                "CFBundleIdentifier": bundle, "CFBundleVersion": "1.2.3", "CFBundleShortVersionString": "1",
+            }))
+
+
+def api(url, action=None, **fields):
+    endpoint = "api/state" if action is None else "api/action"
+    data = None if action is None else json.dumps({"action": action, **fields}).encode()
+    with urllib.request.urlopen(url + endpoint, data, timeout=3) as res:
+        return json.load(res)
+
+
+def web_run(cli, env):
+    proc = subprocess.Popen([*cli, "--web"], env=env, text=True, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        for line in proc.stdout:
+            match = re.search(r"http://127\.0\.0\.1:\d+/[a-f0-9]+/", line)
+            if match:
+                break
+        else:
+            raise AssertionError("missing installation URL")
+        url = match.group()
+        with urllib.request.urlopen(url, timeout=3) as res:
+            assert "三合一安装" in res.read().decode()
+        for _ in range(40):
+            q = api(url)["question"]
+            if q: break
+            time.sleep(.1)
+        assert q and q["options"] == ["Wi-Fi 安装", "蜂窝安装（测试）"]
+        api(url, "answer", id=q["id"], value=q["options"][1])
+        for _ in range(40):
+            q = api(url)["question"]
+            if q and q["title"] == "连接本机设备": break
+            time.sleep(.1)
+        assert q and "临时关闭蜂窝数据" in q["message"]
+        assert not api(url, "catalog_refresh")["ok"]
+        duplicate = subprocess.run([*cli, "--terminal"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
+        assert duplicate.returncode and "另一个 BariStore" in duplicate.stderr
+        api(url, "close")
+        for _ in range(40):
+            if api(url)["task"]["done"]: break
+            time.sleep(.05)
+        api(url, "seen")
+        assert proc.wait(timeout=8) != 0
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+def main():
+    binary = str(Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        ipa = base / "triple.ipa"
+        fixture(ipa)
+        env = {**os.environ, "HOME": tmp, "BARISTORE_HOME": str(base / "profile")}
+        cli = ["qemu-aarch64", binary, "--home", str(base / ".siboot"), "--ipa", str(ipa)]
+        subprocess.run([*cli, "--check-package"], env=env, check=True, timeout=10)
+        web_run(cli, env)
+        repeat = subprocess.run([*cli, "--terminal"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
+        assert repeat.returncode and "已取消安装" in repeat.stderr and "另一个 BariStore" not in repeat.stderr
+        invalid = base/"wrong.ipa"
+        invalid.write_bytes(b"not an IPA")
+        bad = subprocess.run([*cli[:4], "--ipa", str(invalid), "--check-package"], env=env, capture_output=True, timeout=10)
+        assert bad.returncode
+        subprocess.run(["qemu-aarch64",binary,"refresh"],env=env,check=True,timeout=10)
+        print("ARM64 recovery package, web choice, cancel, exclusion, retry and empty refresh verified")
+
+
+if __name__ == "__main__":
+    main()

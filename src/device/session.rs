@@ -36,7 +36,7 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::NoVpn(why) => write!(f, "{why}"),
-            OpenError::NotPaired => write!(f, "this device no longer accepts BariStore's pairing; pair again"),
+            OpenError::NotPaired => write!(f, "设备已不接受原配对，请重新配对。"),
             OpenError::Failed(why) => write!(f, "{why}"),
         }
     }
@@ -115,7 +115,7 @@ async fn knock(host: &str, port: u16, answer: Duration) -> Knock {
     if answered { Knock::Answered } else { Knock::Closed }
 }
 
-pub const NO_ROUTE: &str = "No connection to the device: turn on Wi-Fi and connect LocalDevVPN.";
+pub const NO_ROUTE: &str = "无法连接本机。请连接 LocalDevVPN，并检查所选网络方式。";
 
 /// Where the RemotePairing service answers. Usually 49152, but iOS takes
 /// the first free dynamic port at boot, so when that one is not it, the
