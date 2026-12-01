@@ -57,7 +57,9 @@ fn store_settings(prefs: &mut Dictionary, cert: &DevCert, server: &str) {
     }
     prefs.insert("isPairingReset".into(), false.into());
     prefs.insert("activePairingProtocol".into(), "rppairing".into());
-    prefs.entry("tunnelOverridePeerIp".into()).or_insert_with(|| crate::device::session::LOOPBACK.into());
+    if !prefs.contains_key("tunnelOverridePeerIp") {
+        prefs.insert("tunnelOverridePeerIp".into(), crate::device::session::LOOPBACK.into());
+    }
     if !server.is_empty() && !prefs.contains_key("menuAnisetteURL") {
         prefs.insert("menuAnisetteURL".into(), server.into());
         prefs.insert("useOnDeviceAnisette".into(), false.into());
@@ -118,7 +120,9 @@ async fn give_installer(afc: &mut Afc, raw: &[u8], package: &Package, cert: &Dev
     }
     prefs.insert("BariStoreCertificateSerial".into(), cert.serial.clone().into());
     prefs.insert("importedPairingFileName".into(), "BariStore.plist".into());
-    prefs.entry("deviceIP".into()).or_insert_with(|| crate::device::session::LOOPBACK.into());
+    if !prefs.contains_key("deviceIP") {
+        prefs.insert("deviceIP".into(), crate::device::session::LOOPBACK.into());
+    }
     if !server.is_empty() && !prefs.contains_key("anisetteServerURL") {
         prefs.insert("anisetteServerURL".into(), server.into());
     }

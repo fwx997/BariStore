@@ -44,6 +44,8 @@ async function storePage(browser) {
     model.settings.setup_done = true;
     await page.evaluate(() => poll());
     await page.getByRole('button', { name: '选项', exact: true }).click();
+    const heading = await page.locator('header.top h1').boundingBox();
+    assert(heading.width > 100 && heading.height < 50, 'Chinese heading must stay on one line');
     await page.getByRole('button', { name: '深色', exact: true }).click();
     assert(actions.some(action => action.action === 'settings' && action.settings.theme === 'dark'));
     await page.screenshot({ path: path.join(output, 'store-phone.png'), fullPage: true });
