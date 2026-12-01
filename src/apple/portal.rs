@@ -388,11 +388,15 @@ pub fn saved_certificate(certs: &[Dictionary]) -> Option<DevCert> {
 
 pub fn matching_certificate(certs: &[Dictionary], key: &RsaPrivateKey) -> Option<DevCert> {
     let public = key.to_public_key().to_pkcs1_der().ok()?;
-    certs.iter().find_map(|row| {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    certs.iter().filter_map(|row| {
         let der = row.get("certContent")?.as_data()?;
-        spki_matches(der::cert_info(der).ok()?.spki, public.as_bytes())
-            .then(|| DevCert::listed(row, der, key.clone()))
-    })
+        let info = der::cert_info(der).ok()?;
+        if info.not_before == 0 || !(info.not_before..info.not_after).contains(&now)
+            || !spki_matches(info.spki, public.as_bytes()) { return None; }
+        let cert = DevCert::listed(row, der, key.clone());
+        (!cert.serial.is_empty() && !cert.machine_id.is_empty()).then_some((info.not_after, cert))
+    }).max_by_key(|(expires, _)| *expires).map(|(_, cert)| cert)
 }
 
 fn load_or_create_key() -> Result<RsaPrivateKey, String> {

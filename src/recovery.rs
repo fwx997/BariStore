@@ -28,6 +28,7 @@ pub struct Args {
     pub password_file: Option<PathBuf>,
     pub pairing: Option<PathBuf>,
     pub email: Option<String>,
+    pub cellular: bool,
     web: Option<bool>,
     check: bool,
 }
@@ -37,7 +38,7 @@ impl Args {
         let mut args = Self {
             home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".siboot"),
             ipa: PathBuf::new(), certificate: None, password_file: None, pairing: None,
-            email: None, web: None, check: false,
+            email: None, cellular: false, web: None, check: false,
         };
         let mut it = values.iter();
         while let Some(flag) = it.next() {
@@ -49,6 +50,7 @@ impl Args {
                 "--certificate" => args.certificate = Some(next()?.into()),
                 "--certificate-password-file" => args.password_file = Some(next()?.into()),
                 "--apple-id" => args.email = Some(next()?.clone()),
+                "--cellular" => args.cellular = true,
                 "--web" => args.web = Some(true),
                 "--terminal" | "--plain" => args.web = Some(false),
                 "--check-package" => args.check = true,

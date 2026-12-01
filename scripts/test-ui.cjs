@@ -58,12 +58,16 @@ async function storePage(browser) {
 }
 
 async function recoveryPage(browser) {
-  const initial = { task: { title: '安装三合一', step: '请选择安装方式', done: false }, pairing_code: '',
-    question: { id: 1, kind: 'choice', title: '安装三合一', message: '选择网络', options: ['Wi-Fi 安装', '蜂窝安装（测试）'] } };
+  const initial = { task: { title: '安装三合一', step: '检查本机配对及开发者模式', done: false }, pairing_code: '', question: null };
   const { page, model, errors, actions } = await mount(browser, 'recovery.html', initial, { width: 390, height: 844 });
   try {
-    await page.getByRole('button', { name: '蜂窝安装（测试）', exact: true }).click();
-    assert(actions.some(action => action.id === 1 && action.value === '蜂窝安装（测试）'));
+    const stop = page.getByRole('button', { name: '退出安装', exact: true });
+    await page.getByText('检查本机配对及开发者模式', { exact: true }).waitFor();
+    assert(await stop.isVisible() && await page.locator('#form').isHidden());
+    model.question = { id: 1, kind: 'choice', title: '连接本机设备', message: '暂时无法连接本机。',
+      options: ['重试本机连接', '已关闭蜂窝数据，继续'] };
+    await page.getByRole('button', { name: '已关闭蜂窝数据，继续', exact: true }).click();
+    assert(actions.some(action => action.id === 1 && action.value === '已关闭蜂窝数据，继续'));
     model.question = { id: 2, kind: 'password', title: '登录 Apple', message: '输入测试账号密码', options: [] };
     const input = page.getByLabel('登录 Apple', { exact: true });
     await input.fill('fixture-secret');
@@ -74,16 +78,26 @@ async function recoveryPage(browser) {
     await page.getByRole('button', { name: '改用短信验证码', exact: true }).click();
     assert(actions.some(action => action.id === 3 && action.value === 'sms'));
     await page.screenshot({ path: path.join(output, 'recovery-phone.png'), fullPage: true });
+    assert((await stop.boundingBox()).width < (await page.locator('section').first().boundingBox()).width / 2);
     await page.setViewportSize({ width: 820, height: 1180 });
     await page.emulateMedia({ colorScheme: 'dark' });
+    model.question = null;
+    model.task = { ...model.task, step: '正在用已保存的证书签名', progress: 47 };
+    await page.getByText('正在用已保存的证书签名', { exact: true }).waitFor();
+    const style = await stop.evaluate(element => ({ color: getComputedStyle(element).color, height: element.offsetHeight }));
+    assert.equal(style.color, 'rgb(255, 177, 186)');
+    assert(style.height >= 44 && (await stop.boundingBox()).width < 140);
     await page.screenshot({ path: path.join(output, 'recovery-ipad-dark.png'), fullPage: true });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     page.on('dialog', dialog => dialog.accept());
-    await page.getByRole('button', { name: '退出安装', exact: true }).click();
+    await stop.click();
     assert(actions.some(action => action.action === 'close'));
     model.task = { ...model.task, done: true, error: '已取消安装。' };
     model.question = null;
     await page.getByText('已取消安装。', { exact: true }).waitFor();
+    assert(await stop.isVisible());
+    await stop.click();
+    await page.getByText('可关闭此页面，返回 Open Minis 后重试。', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

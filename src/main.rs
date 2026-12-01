@@ -32,6 +32,7 @@ const USAGE: &str = "BariStore · Open Minis
   --home 目录                  现有安装器的数据目录
   --pairing-file 文件           使用自己的配对记录
   --apple-id 邮箱               选择签名账号
+  --cellular                   直接进入蜂窝安装步骤
   --certificate 文件.p12        导入已有的签名证书
   --certificate-password-file 文件  从文件读取证书密码
   --web / --terminal           使用安装网页或终端

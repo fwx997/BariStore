@@ -277,6 +277,10 @@ impl App {
 
     /// A live session (reused while it works), or a clear reason why not.
     pub async fn device(&self) -> Result<Arc<Session>, String> {
+        self.device_connection().await.map_err(|error| error.to_string())
+    }
+
+    async fn device_connection(&self) -> Result<Arc<Session>, session::OpenError> {
         let mut guard = self.session.lock().await;
         if let Some(s) = guard.as_ref() {
             // Bounded: after Minis was in the background, a tunnel iOS took
@@ -290,17 +294,17 @@ impl App {
             *guard = None;
         }
         if !self.check_vpn().await {
-            return Err(session::NO_ROUTE.into());
+            return Err(session::OpenError::NoVpn(session::NO_ROUTE.into()));
         }
-        let record = flow::load_record().ok_or("设备尚未配对。")?;
+        let record = flow::load_record().ok_or_else(|| session::OpenError::Failed("设备尚未配对。".into()))?;
         // Bounded: on mobile data LocalDevVPN can take a connection and then
         // never answer.
         let s = match tokio::time::timeout(std::time::Duration::from_secs(45), Session::open(&record)).await {
             Ok(Ok(s)) => Arc::new(s),
-            Ok(Err(e)) => return Err(e.to_string()),
+            Ok(Err(e)) => return Err(e),
             Err(_) => {
                 logf!("device: no tunnel within 45 s");
-                return Err(session::NO_ROUTE.into());
+                return Err(session::OpenError::NoVpn(session::NO_ROUTE.into()));
             }
         };
         let dm = services::developer_mode(&s).await.ok().flatten();
@@ -424,12 +428,18 @@ impl App {
         let app = self.clone();
         let status = move |text: String| app.step(text);
         let (gs, account) = gsa::login(email.trim(), &password, ask.as_ref(), &status).await.map_err(|e| e.to_string())?;
-        account.save().map_err(|e| format!("已登录，但无法保存会话：{e}"))?;
         self.step("正在读取开发团队");
         let teams = portal::Portal { gs: &gs, account: &account }.teams().await.map_err(|e| e.to_string())?;
-        let team = match teams.len() {
-            0 => return Err("此 Apple 账号缺少开发团队".into()),
-            1 => teams[0].clone(),
+        let saved_team = {
+            let inner = self.inner.lock().unwrap();
+            (crate::recovery::active() && inner.setup.email.eq_ignore_ascii_case(&account.email))
+                .then(|| inner.setup.team.clone())
+        };
+        let previous = saved_team.and_then(|id| teams.iter().find(|team| team.id == id).cloned());
+        let team = match (previous, teams.len()) {
+            (Some(team), _) => team,
+            (_, 0) => return Err("此 Apple 账号缺少开发团队".into()),
+            (_, 1) => teams[0].clone(),
             _ => {
                 let labels: Vec<String> = teams.iter()
                     .map(|t| format!("{} ({})", t.name, if t.free { "free" } else { t.kind.as_str() })).collect();
@@ -439,6 +449,7 @@ impl App {
                 teams.into_iter().zip(labels).find(|(_, l)| *l == pick).map(|(t, _)| t).ok_or("未选择开发团队")?
             }
         };
+        account.save().map_err(|e| format!("已登录，但无法保存会话：{e}"))?;
         save_team(&team);
         {
             let mut i = self.inner.lock().unwrap();

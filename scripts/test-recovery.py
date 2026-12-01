@@ -33,7 +33,7 @@ def api(url, action=None, **fields):
 
 
 def web_run(cli, env):
-    proc = subprocess.Popen([*cli, "--web"], env=env, text=True, stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen([*cli, "--web", "--cellular"], env=env, text=True, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         for line in proc.stdout:
@@ -49,13 +49,8 @@ def web_run(cli, env):
             q = api(url)["question"]
             if q: break
             time.sleep(.1)
-        assert q and q["options"] == ["Wi-Fi 安装", "蜂窝安装（测试）"]
-        api(url, "answer", id=q["id"], value=q["options"][1])
-        for _ in range(40):
-            q = api(url)["question"]
-            if q and q["title"] == "连接本机设备": break
-            time.sleep(.1)
-        assert q and "临时关闭蜂窝数据" in q["message"]
+        assert q and q["title"] == "连接本机设备" and q["options"] == ["已关闭蜂窝数据，继续"]
+        assert "临时关闭蜂窝数据" in q["message"]
         assert not api(url, "catalog_refresh")["ok"]
         duplicate = subprocess.run([*cli, "--terminal"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
         assert duplicate.returncode and "另一个 BariStore" in duplicate.stderr
@@ -74,15 +69,15 @@ def web_run(cli, env):
 
 
 def terminal_interrupt(cli, env, stop_signal):
-    proc = subprocess.Popen([*cli, "--terminal"], env=env, text=True,
+    proc = subprocess.Popen([*cli, "--terminal", "--cellular"], env=env, text=True,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         # Reading a whole choice line proves the process reached the prompt.
         for line in proc.stdout:
-            if "蜂窝安装（测试）" in line:
+            if "已关闭蜂窝数据，继续" in line:
                 break
         else:
-            raise AssertionError("terminal did not reach network choice")
+            raise AssertionError("terminal did not reach the requested cellular step")
         time.sleep(.2)
         proc.send_signal(stop_signal)
         assert proc.wait(timeout=5) != 0, "Signal must cancel the installation"
@@ -110,18 +105,22 @@ def main():
         env = {**os.environ, "HOME": tmp, "BARISTORE_HOME": str(base / "profile")}
         cli = ["qemu-aarch64", binary, "--home", str(base / ".siboot"), "--ipa", str(ipa)]
         subprocess.run([*cli, "--check-package"], env=env, check=True, timeout=10)
+        missing_pair = subprocess.run([*cli, "--terminal", "--pairing-file", str(base / "missing.plist")],
+                                      env=env, input="", text=True, capture_output=True, timeout=10)
+        assert missing_pair.returncode and "missing.plist" in missing_pair.stderr
+        assert "选择网络" not in missing_pair.stdout and "临时关闭蜂窝数据" not in missing_pair.stdout
         web_run(cli, env)
         for stop_signal in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             terminal_interrupt(cli, env, stop_signal)
         managed_update(binary, env)
-        repeat = subprocess.run([*cli, "--terminal"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
+        repeat = subprocess.run([*cli, "--terminal", "--cellular"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
         assert repeat.returncode and "已取消安装" in repeat.stderr and "另一个 BariStore" not in repeat.stderr
         invalid = base/"wrong.ipa"
         invalid.write_bytes(b"not an IPA")
         bad = subprocess.run([*cli[:4], "--ipa", str(invalid), "--check-package"], env=env, capture_output=True, timeout=10)
         assert bad.returncode
         subprocess.run(["qemu-aarch64",binary,"refresh"],env=env,check=True,timeout=10)
-        print("ARM64 package, web choice, cancellation, Ctrl-C, released port, exclusion, retry, managed update and empty refresh verified")
+        print("ARM64 package, direct local path, opt-in cellular step, cancellation, signals, released port, exclusion, retry and managed update verified")
 
 
 if __name__ == "__main__":

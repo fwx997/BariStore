@@ -5,7 +5,7 @@ use rsa::{RsaPrivateKey, pkcs8::DecodePrivateKey};
 use sha2::{Digest, Sha256};
 use super::{App, Task};
 use crate::apple::{gsa, portal::{self, DevCert, Portal}};
-use crate::device::{services, session::Session};
+use crate::device::{services, session::{OpenError, Session}};
 use crate::install::{self, Installed, Options};
 use crate::pairing::{flow, record::PairingRecord};
 use crate::recovery::{self, Args, Package, CANCELLED};
@@ -34,77 +34,86 @@ impl App {
     }
 
     async fn confirm_recovery(&self, title: &str, message: &str, yes: &str) -> Result<(), String> {
-        let answer = self.ask("choice", title, message, &[yes, "退出安装"]).await;
+        let answer = self.ask("choice", title, message, &[yes]).await;
         if answer.as_deref() == Some(yes) { Ok(()) } else { Err(CANCELLED.into()) }
     }
 
-    async fn prepare_pairing(&self, args: &Args) -> Result<(), String> {
-        let default = args.home.join("rp_pairing_file.plist");
-        let has_record = flow::load_record().is_some();
-        if has_record && args.pairing.is_none() {
-            let current = flow::record_path();
-            let bytes = recovery::read_file(&current, 1 << 20)?;
-            let stored = PairingRecord::from_bytes(&bytes).and_then(|record| record.imported_xml(&bytes))
-                .ok_or("已有配对记录无法读取，请重新配对。")?;
-            if stored != bytes {
-                state::write_private(&current, &stored).map_err(|e| format!("无法保存配对记录（{e}）。"))?;
-            }
+    async fn guide_connection(&self, cellular: &mut bool) -> Result<(), String> {
+        let use_cellular = "已关闭蜂窝数据，继续";
+        let instructions = "保持 LocalDevVPN 连接。使用蜂窝网络时，请先临时关闭蜂窝数据，连接本机后会提示恢复。";
+        if *cellular {
+            return self.confirm_recovery("连接本机设备", instructions, use_cellular).await;
         }
-        let path = match &args.pairing {
-            Some(path) => Some(path.as_path()),
-            None if !has_record && default.is_file() => {
-                match self.ask("choice", "设备配对", "Open Minis 中有你先前保存的 siboot 配对记录。",
-                               &["使用已有配对", "重新配对"]).await.as_deref() {
-                    Some("使用已有配对") => Some(default.as_path()),
-                    Some("重新配对") => None,
-                    _ => return Err(CANCELLED.into()),
-                }
-            }
-            _ => None,
-        };
-        if let Some(path) = path {
-            let bytes = recovery::read_file(path, 1 << 20)?;
-            let record = PairingRecord::from_bytes(&bytes).ok_or("无法读取所选配对记录。请重新选择或在系统设置中配对。")?;
-            let stored = record.imported_xml(&bytes).ok_or("无法准备所选配对记录。")?;
-            state::write_private(&flow::record_path(), &stored).map_err(|e| format!("无法保存配对记录（{e}）。"))?;
-            let mut inner = self.inner.lock().unwrap();
-            inner.setup.paired = true;
-            inner.setup.udid = record.peer.udid;
-            inner.setup.device_name = record.peer.name;
-            return Ok(());
-        }
-        if !has_record {
-            self.step("在「设置 → 隐私与安全性 → 开发者模式」中选择与 BariStore 配对，并输入本机通知中的验证码。");
-            self.pair(false).await.map_err(|e| format!("设备配对失败。{e}"))?;
-        }
+        let message = format!("暂时无法连接本机。使用 Wi-Fi 时，请确认 Wi-Fi 和 LocalDevVPN 已连接，然后重试。\n{instructions}");
+        let choice = self.ask("choice", "连接本机设备", &message, &["重试本机连接", use_cellular]).await.ok_or(CANCELLED)?;
+        *cellular = choice == use_cellular;
         Ok(())
     }
 
-    async fn verified_device(&self) -> Result<Arc<Session>, String> {
-        let session = self.device().await.map_err(|e| format!("无法连接已配对的本机设备。请确认 LocalDevVPN 已连接。{e}"))?;
+    fn restore_pairing(&self, args: &Args) -> Result<bool, String> {
+        let current = flow::record_path();
+        let previous = args.home.join("rp_pairing_file.plist");
+        let load = |path: &Path| {
+            let bytes = recovery::read_file(path, 1 << 20)?;
+            let record = PairingRecord::from_bytes(&bytes).ok_or("无法读取所选配对记录。请重新选择或在系统设置中配对。")?;
+            let stored = record.imported_xml(&bytes).ok_or("无法准备所选配对记录。")?;
+            let changed = path != current.as_path() || stored != bytes;
+            Ok::<_, String>((record, stored, changed))
+        };
+        let saved = if let Some(path) = &args.pairing {
+            Some(load(path)?)
+        } else {
+            [&current, &previous].into_iter().filter(|path| path.is_file()).find_map(|path| load(path).ok())
+        };
+        let Some((record, stored, changed)) = saved else { return Ok(false) };
+        if changed {
+            state::write_private(&current, &stored).map_err(|e| format!("无法保存配对记录（{e}）。"))?;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        inner.setup.paired = true;
+        inner.setup.udid = record.peer.udid;
+        inner.setup.device_name = record.peer.name;
+        Ok(true)
+    }
+
+    async fn verified_device(&self) -> Result<Arc<Session>, OpenError> {
+        let session = self.device_connection().await?;
         match services::developer_mode(&session).await {
             Ok(Some(true)) => Ok(session),
-            Ok(Some(false)) => Err("请在「设置 → 隐私与安全性 → 开发者模式」启用开发者模式，完成系统确认后再安装。".into()),
-            _ => Err("设备未确认开发者模式状态。请解锁设备，检查配对和 LocalDevVPN 后重试。".into()),
+            Ok(Some(false)) => Err(OpenError::Failed("请在「设置 → 隐私与安全性 → 开发者模式」启用开发者模式，完成系统确认后再安装。".into())),
+            _ => Err(OpenError::Failed("设备未确认开发者模式状态。请解锁设备，检查配对和 LocalDevVPN 后重试。".into())),
         }
+    }
+
+    async fn verify_or_guide(&self, cellular: &mut bool) -> Result<Arc<Session>, String> {
+        let result = match self.verified_device().await {
+            Err(OpenError::NoVpn(_)) if !*cellular => {
+                self.guide_connection(cellular).await?;
+                self.verified_device().await
+            }
+            result => result,
+        };
+        result.map_err(|error| error.to_string())
     }
 
     async fn choose_account(&self, selected: Option<&str>) -> Result<Arc<(gsa::GrandSlam, gsa::Account)>, String> {
         let saved = self.inner.lock().unwrap().setup.email.clone();
+        let mut recovery_hint = None;
         if !saved.is_empty() && selected.is_none_or(|id| id.eq_ignore_ascii_case(&saved)) {
-            let use_account = format!("继续使用 {saved}");
-            let choice = self.ask("choice", "签名账号", "选择本次安装使用的 Apple 账号。", &[&use_account, "使用其他账号"]).await;
-            if choice.is_none() { return Err(CANCELLED.into()); }
-            if choice.as_deref() == Some(&use_account) {
-                if let Ok(account) = self.apple().await { return Ok(account); }
-                self.step("Apple 要求重新登录，请验证账号。");
+            self.step("正在验证已保存的 Apple 登录");
+            match self.apple().await {
+                Ok(account) => return Ok(account),
+                Err(error) => recovery_hint = Some(error),
             }
         }
-        let email = match selected {
-            Some(email) => email.to_string(),
-            None => self.ask("text", "Apple 账号", "输入用于签名的 Apple 账号邮箱。", &[]).await.ok_or(CANCELLED)?,
+        let email = match (selected, &recovery_hint) {
+            (Some(email), _) => email.to_string(),
+            (None, Some(_)) => saved,
+            (None, None) => self.ask("text", "Apple 账号", "输入用于签名的 Apple 账号邮箱。", &[]).await.ok_or(CANCELLED)?,
         };
-        let pass = self.ask("password", "登录 Apple", &format!("输入 {email} 的密码。"), &[]).await.ok_or(CANCELLED)?;
+        let mut message = format!("输入 {email} 的密码。");
+        if let Some(hint) = recovery_hint { message = format!("{hint}\n{message}"); }
+        let pass = self.ask("password", "登录 Apple", &message, &[]).await.ok_or(CANCELLED)?;
         self.login(email, pass).await.map_err(|e| format!("Apple 登录失败。{e}"))?;
         self.apple().await
     }
@@ -124,31 +133,6 @@ impl App {
         Ok(())
     }
 
-    async fn existing_certificate(&self, args: &Args, portal: &Portal<'_>, team: &str,
-                                  certs: &[plist::Dictionary]) -> Result<(), String> {
-        let account = hex::encode(Sha256::digest(portal.account.email.as_bytes()));
-        let previous = args.home.join("isideload").join(&account);
-        if previous.is_dir() {
-            let use_saved = self.ask("choice", "复用签名证书", "是否使用此 Apple 账号先前保存在 siboot 中的签名证书？",
-                                     &["使用已有证书", "从 .p12 文件导入"]).await.ok_or(CANCELLED)?;
-            if use_saved == "使用已有证书" {
-                let mut candidates = vec![previous.join("key")];
-                candidates.extend(std::fs::read_dir(&previous).map_err(|e| e.to_string())?.flatten()
-                    .filter(|f| f.file_name().to_string_lossy().starts_with("key.replaced-")).take(32).map(|f| f.path()));
-                for path in candidates {
-                    let Ok(data) = recovery::read_file(&path, 16384) else { continue };
-                    let Ok(key) = RsaPrivateKey::from_pkcs8_der(&data) else { continue };
-                    let Some(cert) = portal::matching_certificate(certs, &key) else { continue };
-                    portal.adopt(team, &cert.der, &key).await.map_err(|e| e.to_string())?;
-                    return Ok(());
-                }
-                self.step("原安装器中未找到属于所选团队的有效签名证书。");
-            }
-        }
-        let path = self.ask("text", "导入现有证书", "请输入自己从 SideInstaller 或 SideStore 导出的 .p12 在 Open Minis 中的路径。", &[]).await.ok_or(CANCELLED)?;
-        self.import_p12(Path::new(path.trim()), None, portal, team).await
-    }
-
     async fn recovery_certificate(&self, args: &Args, portal: &Portal<'_>, team: &str) -> Result<DevCert, String> {
         let certs = portal.certificates(team).await.map_err(|e| format!("无法读取该开发团队的证书（{e}）。"))?;
         if let Some(path) = &args.certificate {
@@ -157,8 +141,14 @@ impl App {
             return portal.certificate(team).await.map_err(|e| format!("申请首张开发证书失败（{e}）。"));
         } else if let Some(cert) = portal::saved_certificate(&certs) {
             return Ok(cert);
+        } else if let Some(cert) = historical_certificate(&args.home, &portal.account.email, &certs) {
+            self.step("正在复用历史签名证书");
+            portal.adopt(team, &cert.der, &cert.key).await.map_err(|e| format!("无法复用历史签名证书（{e}）。"))?;
+            return Ok(cert);
         } else {
-            self.existing_certificate(args, portal, team, &certs).await?;
+            let hint = "未找到本机可复用的有效签名证书。请输入从 SideInstaller 或 SideStore 导出的 .p12 在 Open Minis 中的路径。";
+            let path = self.ask("text", "导入现有证书", hint, &[]).await.ok_or(CANCELLED)?;
+            self.import_p12(Path::new(path.trim()), None, portal, team).await?;
         }
         portal::saved_certificate(&certs).ok_or_else(|| "证书与所选开发团队不匹配。".into())
     }
@@ -190,30 +180,29 @@ impl App {
 
     pub async fn install_recovery(&self, args: &Args, package: &Package) -> Result<String, String> {
         let title = format!("安装三合一 {}", package.version);
-        self.set_task(|t| *t = Task { title: title.clone(), ..Default::default() });
-        let network = self.ask("choice", &title, "选择网络。安装使用自己的 Apple 账号，并将配对和签名证书交给此安装包内的 SideStore 和 SideInstaller。", &["Wi-Fi 安装", "蜂窝安装（测试）"]).await.ok_or(CANCELLED)?;
-        let cellular = network == "蜂窝安装（测试）";
-        if cellular {
-            self.confirm_recovery("连接本机设备", "保持 LocalDevVPN 连接。请在前台临时关闭蜂窝数据，完成设备配对和本机连接后会提示恢复。", "开始连接").await?;
-        }
-        let result = self.recovery_stages(args, package, cellular).await;
-        if cellular { self.step("蜂窝安装结束，请恢复原来的蜂窝数据设置。"); }
+        self.set_task(|t| *t = Task { title, ..Default::default() });
+        let mut cellular = args.cellular;
+        let result = self.recovery_stages(args, package, &mut cellular).await;
         result.map(|_| if cellular { "三合一安装及交接完成。请恢复蜂窝数据。".into() } else { "三合一安装及交接完成。".into() })
             .map_err(|e| if cellular { format!("{e}\n请恢复原来的蜂窝数据设置。") } else { e })
     }
 
-    async fn recovery_stages(&self, args: &Args, package: &Package, cellular: bool) -> Result<(), String> {
+    async fn recovery_stages(&self, args: &Args, package: &Package, cellular: &mut bool) -> Result<(), String> {
         self.step("检查本机配对及开发者模式");
-        self.prepare_pairing(args).await?;
+        if *cellular { self.guide_connection(cellular).await?; }
+        if !self.restore_pairing(args)? {
+            if !*cellular && !self.check_vpn().await { self.guide_connection(cellular).await?; }
+            self.pair(false).await.map_err(|e| format!("设备配对失败。{e}"))?;
+        }
         // Pairing has its own keep-alive. Retain one for every later network
         // switch, Apple login, signing, installation and configuration handoff.
         let _keep = crate::minis::KeepAlive::speech();
-        let session = self.verified_device().await?;
+        let session = self.verify_or_guide(cellular).await?;
         let name = session.properties.get("DeviceName").and_then(Value::as_string).unwrap_or("iPhone / iPad").to_string();
         let device = Device { udid: session.udid.clone(), name, installed: install::device_ids(&session).await? };
         if device.udid.is_empty() { return Err("无法识别本机设备，请重新配对。".into()); }
         drop(session);
-        if cellular {
+        if *cellular {
             self.session.lock().await.take();
             self.confirm_recovery("恢复蜂窝数据", "已读取设备信息。请开启蜂窝数据，联网登录 Apple 并签名。", "已恢复，继续签名").await?;
         }
@@ -221,10 +210,10 @@ impl App {
         let apple = self.choose_account(args.email.as_deref()).await?;
         self.step("使用开发证书签名");
         let (prepared, cert, team) = self.sign_recovery(args, &device, &apple).await?;
-        if cellular {
+        if *cellular {
             self.confirm_recovery("安装到本机", "签名已完成。请临时关闭蜂窝数据并保持 LocalDevVPN 连接，安装器将重新验证本机连接。", "开始安装").await?;
         }
-        let session = self.verified_device().await?;
+        let session = self.verify_or_guide(cellular).await?;
         if session.udid != device.udid { return Err("设备与签名时不同，安装已停止。".into()); }
         let entry = Installed { original_id: "com.kdt.livecontainer".into(), bundle_id: prepared.main_id.clone(),
             name: "LiveContainer".into(), version: prepared.version, team, kind: prepared.kind.into(),
@@ -240,5 +229,56 @@ impl App {
             .await.map_err(|e| format!("三合一已安装，配置交接未完成。{e}"))?;
         state::save_settings(&serde_json::json!({"setup_done":true}));
         Ok(())
+    }
+}
+
+fn historical_certificate(home: &Path, email: &str, certs: &[plist::Dictionary]) -> Option<DevCert> {
+    let account = hex::encode(Sha256::digest(email.as_bytes()));
+    let previous = home.join("isideload").join(account);
+    let candidates = std::fs::read_dir(&previous).into_iter().flatten().flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("key.replaced-"))
+        .take(32).map(|entry| entry.path());
+    std::iter::once(previous.join("key")).chain(candidates).find_map(|path| {
+        let data = recovery::read_file(&path, 16384).ok()?;
+        let key = RsaPrivateKey::from_pkcs8_der(&data).ok()?;
+        portal::matching_certificate(certs, &key)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::der;
+    use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey};
+
+    #[test]
+    fn automatically_reuses_only_a_valid_historical_certificate_for_the_account() {
+        let home = std::env::temp_dir().join(format!("baristore-history-{}", uuid::Uuid::new_v4()));
+        let email = "account@example.test";
+        let directory = home.join("isideload").join(hex::encode(Sha256::digest(email)));
+        std::fs::create_dir_all(&directory).unwrap();
+        let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 1024).unwrap();
+        std::fs::write(directory.join("key"), b"unusable key").unwrap();
+        std::fs::write(directory.join("key.replaced-fixture"), key.to_pkcs8_der().unwrap().as_bytes()).unwrap();
+
+        let certificate = |serial: &str, until: &[u8]| {
+            let validity = der::seq(&[der::tlv(0x18, b"20200101000000Z"), der::tlv(0x18, until)]);
+            let public = key.to_public_key().to_public_key_der().unwrap();
+            let body = der::seq(&[der::tlv(0x02, &[1]), der::seq(&[]), der::seq(&[]), validity,
+                                  der::seq(&[]), public.as_bytes().to_vec()]);
+            let mut row = plist::Dictionary::new();
+            row.insert("certContent".into(), Value::Data(der::seq(&[body, der::seq(&[]), der::bits(&[])])));
+            row.insert("serialNumber".into(), serial.into());
+            row.insert("machineId".into(), "fixture".into());
+            row
+        };
+        let expired = certificate("expired", b"20210101000000Z");
+        let valid = certificate("valid", b"20900101000000Z");
+        let found = historical_certificate(&home, email, &[expired.clone(), valid]);
+        let only_expired = historical_certificate(&home, email, &[expired]);
+        let different_account = historical_certificate(&home, "another@example.test", &[]);
+        std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(found.unwrap().serial, "valid");
+        assert!(only_expired.is_none() && different_account.is_none());
     }
 }
