@@ -910,7 +910,7 @@ mod tests {
         let mut plans = HashMap::from([(main.into(), Signing { new_id: host_id.into(),
             profile: b"fixture-host-profile".to_vec(), entitlements: entitlements.clone() })]);
         let mut edits = HashMap::from([(main.into(), Dictionary::from_iter([
-            ("ALTAppGroups".into(), Value::Array(vec!["group.com.SideStore.SideStore.TEAM".into()]))]))]);
+            ("ALTAppGroups", Value::Array(vec!["group.com.SideStore.SideStore.TEAM".into()]))]))]);
         share_host_profile(main, &ids, &mut plans, &mut edits).unwrap();
         let ext = &plans[&extension];
         assert_eq!(ext.new_id, extension_id);
