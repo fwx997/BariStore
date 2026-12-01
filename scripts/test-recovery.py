@@ -73,7 +73,7 @@ def web_run(cli, env):
             proc.wait(timeout=5)
 
 
-def terminal_interrupt(cli, env):
+def terminal_interrupt(cli, env, stop_signal):
     proc = subprocess.Popen([*cli, "--terminal"], env=env, text=True,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
@@ -84,8 +84,8 @@ def terminal_interrupt(cli, env):
         else:
             raise AssertionError("terminal did not reach network choice")
         time.sleep(.2)
-        proc.send_signal(signal.SIGINT)
-        assert proc.wait(timeout=5) != 0, "Ctrl-C must cancel the installation"
+        proc.send_signal(stop_signal)
+        assert proc.wait(timeout=5) != 0, "Signal must cancel the installation"
         assert "已取消安装" in proc.stderr.read()
     finally:
         if proc.poll() is None:
@@ -111,7 +111,8 @@ def main():
         cli = ["qemu-aarch64", binary, "--home", str(base / ".siboot"), "--ipa", str(ipa)]
         subprocess.run([*cli, "--check-package"], env=env, check=True, timeout=10)
         web_run(cli, env)
-        terminal_interrupt(cli, env)
+        for stop_signal in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            terminal_interrupt(cli, env, stop_signal)
         managed_update(binary, env)
         repeat = subprocess.run([*cli, "--terminal"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
         assert repeat.returncode and "已取消安装" in repeat.stderr and "另一个 BariStore" not in repeat.stderr

@@ -195,6 +195,17 @@ async fn show_page(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+async fn interrupted() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler");
+    let mut hangup = signal(SignalKind::hangup()).expect("SIGHUP handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        _ = terminate.recv() => {},
+        _ = hangup.recv() => {},
+    }
+}
+
 pub async fn run(args: Args) -> Result<(), String> {
     let package = Package::inspect(&args.ipa)?;
     println!("BariStore · 三合一安装 · {}", package.version);
@@ -208,7 +219,7 @@ pub async fn run(args: Args) -> Result<(), String> {
     let result = tokio::select! {
         result = app.install_recovery(&args, &package) => result,
         _ = STOP.notified() => Err(CANCELLED.into()),
-        _ = tokio::signal::ctrl_c() => Err(CANCELLED.into()),
+        _ = interrupted() => Err(CANCELLED.into()),
     };
     app.recovery_finished(&result);
     if page { let _ = tokio::time::timeout(Duration::from_secs(3), SEEN.notified()).await; }
