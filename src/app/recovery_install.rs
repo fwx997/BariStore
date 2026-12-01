@@ -218,7 +218,7 @@ impl App {
         if session.udid != device.udid { return Err("设备与签名时不同，安装已停止。".into()); }
         let entry = Installed { original_id: "com.kdt.livecontainer".into(), bundle_id: prepared.main_id.clone(),
             name: "LiveContainer".into(), version: prepared.version, team, kind: prepared.kind.into(),
-            cert_serial: cert.serial.clone(), ids: prepared.ids, expires: prepared.expires, increased_memory: prepared.increased_memory,
+            cert_serial: cert.serial.clone(), ids: prepared.ids, main_profile: prepared.main_profile, expires: prepared.expires, increased_memory: prepared.increased_memory,
             ipa_path: args.ipa.to_string_lossy().into(), ..Default::default() };
         self.step("安装已签名的三合一");
         install::install_signed(&session, &prepared.ipa, entry, &|stage, pct| {

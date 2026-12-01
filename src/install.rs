@@ -47,6 +47,9 @@ pub struct Installed {
     /// inside the IPA -> identifier), so a refresh keeps them.
     #[serde(default)]
     pub ids: BTreeMap<String, String>,
+    /// The three-app recovery kit shares the host profile with its extensions.
+    #[serde(default)]
+    pub main_profile: bool,
     /// Increased Memory Limit as found in the installed profile.
     #[serde(default)]
     pub increased_memory: bool,
@@ -272,6 +275,7 @@ pub struct Prepared {
     pub expires: u64,
     pub version: String,
     pub ids: BTreeMap<String, String>,
+    pub main_profile: bool,
     /// Whether the app's profile carries Increased Memory Limit.
     pub increased_memory: bool,
     pub kind: &'static str,
@@ -279,6 +283,34 @@ pub struct Prepared {
 }
 
 const INCREASED_MEMORY: &str = "com.apple.developer.kernel.increased-memory-limit";
+
+fn combined_profile(main: &bundle::Bundle) -> bool {
+    main.id == "com.kdt.livecontainer" && main.info.get("LCEmbeddedApps").and_then(Value::as_array)
+        .is_some_and(|apps| apps.iter().filter_map(Value::as_string).eq(["SideStore", "SideInstaller"]))
+}
+
+fn livecontainer_keychain(entitlements: &mut Dictionary, team: &str) {
+    let base = format!("{team}.com.kdt.livecontainer.shared");
+    let groups = std::iter::once(base.clone()).chain((1..128).map(|n| format!("{base}.{n}")))
+        .map(Value::String).collect();
+    entitlements.insert("keychain-access-groups".into(), Value::Array(groups));
+}
+
+fn share_host_profile(main_dir: &str, ids: &BTreeMap<String, String>, plans: &mut HashMap<String, Signing>,
+                      edits: &mut HashMap<String, Dictionary>) -> Result<(), String> {
+    let host = plans.get(main_dir).ok_or("宿主描述文件未准备好。")?;
+    let (profile, entitlements) = (host.profile.clone(), host.entitlements.clone());
+    let group = edits.get(main_dir).and_then(|info| info.get("ALTAppGroups")).cloned();
+    for (directory, id) in ids.iter().filter(|(directory, _)| directory.as_str() != main_dir) {
+        plans.insert(directory.clone(), Signing { new_id: id.clone(), profile: profile.clone(), entitlements: entitlements.clone() });
+        if let Some(group) = &group { edits.entry(directory.clone()).or_default().insert("ALTAppGroups".into(), group.clone()); }
+    }
+    Ok(())
+}
+
+fn profile_identifiers(entry: &Installed) -> Vec<&String> {
+    if entry.main_profile || entry.ids.is_empty() { vec![&entry.bundle_id] } else { entry.ids.values().collect() }
+}
 
 fn date(unix: u64) -> String {
     let (y, m, d) = der::civil_from_days((unix / 86400) as i64);
@@ -468,6 +500,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         logf!("install: removed {n} extension files");
     }
     let main = ipa.main_app()?;
+    let main_profile = combined_profile(&main);
     if !opts.icon.is_empty() {
         let picture = crate::icons::custom_icon(&opts.icon).ok_or("The icon you chose is gone: choose it again.")?;
         tokio::task::block_in_place(|| bundle::replace_icon(&mut ipa, &main, &picture))?;
@@ -488,7 +521,14 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
             ids = identifiers(&apps, &main, &main_new, None);
         }
     }
-    fit_app_ids(ctx, &apps, &main, &mut ids, shared, status).await?;
+    if main_profile {
+        if ctx.team.free && shared.app_ids.len() >= FREE_APP_IDS && !shared.app_ids.iter().any(|id| id.identifier == ids[&main.dir]) {
+            return Err("三合一需要一个宿主 App ID，目前没有空余名额。请等待已有 App ID 到期后重试。".into());
+        }
+    } else {
+        fit_app_ids(ctx, &apps, &main, &mut ids, shared, status).await?;
+    }
+    let profile_apps = if main_profile { vec![&main] } else { apps.clone() };
     let cert = shared.cert.clone();
     let leaf = cert.der.clone();
     let leaf_info = der::cert_info(&leaf)?;
@@ -496,7 +536,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
 
     // App IDs: the ones the team has, new ones only for what is missing.
     let mut app_ids: HashMap<&str, AppId> = HashMap::new();
-    for b in &apps {
+    for b in &profile_apps {
         let new_id = &ids[&b.dir];
         let app_id = match shared.app_ids.iter().find(|a| &a.identifier == new_id) {
             Some(a) => a.clone(),
@@ -526,7 +566,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     };
     status(format!("正在为 {} 准备描述文件", main.name));
     let portal = &portal;
-    let answers = futures_util::future::join_all(apps.iter().map(|b| {
+    let answers = futures_util::future::join_all(profile_apps.iter().map(|b| {
         let (app_id, group_id, main_dir) = (&app_ids[b.dir.as_str()], group_id.as_deref(), main.dir.as_str());
         async move {
             let grouped = match group_id {
@@ -546,7 +586,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     let mut info_edits: HashMap<String, Dictionary> = HashMap::new();
     let mut expires = u64::MAX;
     let mut increased_memory = false;
-    for (b, answer) in apps.iter().zip(answers) {
+    for (b, answer) in profile_apps.iter().zip(answers) {
         let (grouped, profile) = answer?;
         let new_id = ids[&b.dir].clone();
         if let (true, Some(group)) = (grouped, &group) {
@@ -570,8 +610,10 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         }
         entitlements.insert("application-identifier".into(), Value::String(format!("{team}.{new_id}")));
         entitlements.insert("com.apple.developer.team-identifier".into(), Value::String(team.into()));
+        if main.id == "com.kdt.livecontainer" { livecontainer_keychain(&mut entitlements, team); }
         plan_bundles.insert(b.dir.clone(), Signing { new_id, profile, entitlements });
     }
+    if main_profile { share_host_profile(&main.dir, &ids, &mut plan_bundles, &mut info_edits)?; }
 
     const INTERMEDIATES: [&[u8]; 5] = [
         include_bytes!("../assets/certs/AppleWWDRCAG3.cer"), include_bytes!("../assets/certs/AppleWWDRCAG4.cer"),
@@ -613,7 +655,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     })?;
     logf!("install: signed and packed in {:.1} s", started.elapsed().as_secs_f64());
     Ok(Prepared { ipa: signed_path(), size: out, main_id: ids[&main.dir].clone(), expires: if expires == u64::MAX { 0 } else { expires },
-                  version: main.version, ids, increased_memory, kind, cert_serial: cert_serial_of_plan })
+                  version: main.version, ids, main_profile, increased_memory, kind, cert_serial: cert_serial_of_plan })
 }
 
 /// AltStore-family apps refresh themselves with the certificate they were
@@ -679,7 +721,7 @@ pub async fn refresh_profiles(portal: &Portal<'_>, team: &str, session: &Session
         if !signed_with(e, cert, team) {
             return Err("it is signed with another certificate".into());
         }
-        let ids: Vec<&String> = if e.ids.is_empty() { vec![&e.bundle_id] } else { e.ids.values().collect() };
+        let ids = profile_identifiers(e);
         ids.into_iter().map(|id| existing.iter().find(|a| a.identifier == *id)
             .ok_or(format!("its App ID {id} expired and is registered again"))).collect()
     }).collect();
@@ -850,6 +892,48 @@ pub async fn install_signed(session: &Session, signed: &std::path::Path, entry: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combined_extensions_keep_their_ids_with_one_host_profile_and_shared_keychain() {
+        let main = "Payload/LiveContainer.app";
+        let extension = format!("{main}/PlugIns/Widget.appex");
+        let host_id = "com.kdt.livecontainer.TEAM";
+        let extension_id = format!("{host_id}.Widget");
+        let ids = BTreeMap::from([(main.into(), host_id.into()), (extension.clone(), extension_id.clone())]);
+        let mut entitlements = Dictionary::new();
+        entitlements.insert("application-identifier".into(), format!("TEAM.{host_id}").into());
+        livecontainer_keychain(&mut entitlements, "TEAM");
+        let groups = entitlements["keychain-access-groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 128);
+        assert_eq!(groups[0].as_string(), Some("TEAM.com.kdt.livecontainer.shared"));
+        assert_eq!(groups[127].as_string(), Some("TEAM.com.kdt.livecontainer.shared.127"));
+        let mut plans = HashMap::from([(main.into(), Signing { new_id: host_id.into(),
+            profile: b"fixture-host-profile".to_vec(), entitlements: entitlements.clone() })]);
+        let mut edits = HashMap::from([(main.into(), Dictionary::from_iter([
+            ("ALTAppGroups".into(), Value::Array(vec!["group.com.SideStore.SideStore.TEAM".into()]))]))]);
+        share_host_profile(main, &ids, &mut plans, &mut edits).unwrap();
+        let ext = &plans[&extension];
+        assert_eq!(ext.new_id, extension_id);
+        assert_eq!(ext.profile, plans[main].profile);
+        assert_eq!(ext.entitlements, entitlements);
+        assert_eq!(edits[&extension]["ALTAppGroups"], edits[main]["ALTAppGroups"]);
+        let mut entry = Installed { bundle_id: host_id.into(), ids, main_profile: true, ..Default::default() };
+        assert_eq!(profile_identifiers(&entry), vec![&entry.bundle_id]);
+        entry.main_profile = false;
+        assert_eq!(profile_identifiers(&entry).len(), 2);
+    }
+
+    #[test]
+    fn only_the_declared_three_app_package_reuses_the_host_profile() {
+        let mut main = bundle::Bundle { dir: "Payload/LiveContainer.app".into(), kind: Kind::App,
+            id: "com.kdt.livecontainer".into(), name: "LiveContainer".into(), version: "1".into(),
+            executable: "LiveContainer".into(), info: Dictionary::new() };
+        assert!(!combined_profile(&main));
+        main.info.insert("LCEmbeddedApps".into(), Value::Array(vec!["SideStore".into(), "SideInstaller".into()]));
+        assert!(combined_profile(&main));
+        main.id = "com.example.other".into();
+        assert!(!combined_profile(&main));
+    }
 
     #[test]
     fn livecontainer_url_round_trips() {

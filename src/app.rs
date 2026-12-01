@@ -754,6 +754,7 @@ impl App {
         entry.kind = prepared.kind.to_string();
         entry.cert_serial = prepared.cert_serial.clone();
         entry.ids = prepared.ids.clone();
+        entry.main_profile = prepared.main_profile;
         entry.increased_memory = prepared.increased_memory;
         entry.team = job.team.id.clone();
         entry.expires = prepared.expires;
