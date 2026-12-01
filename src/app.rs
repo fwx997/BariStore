@@ -741,7 +741,8 @@ impl App {
         let (app, app2) = (self.clone(), self.clone());
         let status = move |s: String| app.step(s);
         let progress = move |s: String, pct: u32| app2.progress(s, pct);
-        let prepared = install::prepare_and_sign(&ctx, &mut job.shared, ipa, &opts, &status, &progress).await?;
+        let prepared = install::prepare_and_sign(&ctx, &mut job.shared, ipa.clone(), &opts, &status, &progress).await?;
+        let recovery = if prepared.main_profile { Some(crate::recovery::Package::inspect(&ipa)?) } else { None };
         if entry.version.is_empty() {
             entry.version = prepared.version.clone();
         }
@@ -765,7 +766,13 @@ impl App {
         install::install_signed(&job.session, &prepared.ipa, entry.clone(), &status).await?;
         logf!("install: uploaded and installed {} MB in {:.1} s", prepared.size / 1_000_000,
               started.elapsed().as_secs_f64());
-        if let Some(record) = flow::load_record().filter(|_| install::reads_pairing_file(&entry.kind)) {
+        if let Some(package) = recovery {
+            self.step("交接内置应用的配对和签名证书");
+            let shared = job.shared.as_ref().ok_or("签名证书不可用。")?;
+            let server = job.apple.0.anisette.lock().await.server.clone();
+            recovery_handoff::complete(&job.session, &prepared.main_id, &package, &shared.cert, &job.apple.1.email, &server)
+                .await.map_err(|e| format!("三合一已安装，配置交接未完成。{e}"))?;
+        } else if let Some(record) = flow::load_record().filter(|_| install::reads_pairing_file(&entry.kind)) {
             self.step("Giving the app the pairing file");
             if let Err(e) = install::place_pairing_file(&job.session, &prepared.main_id, &entry.kind, &record).await {
                 logf!("install: pairing file not placed: {e}");

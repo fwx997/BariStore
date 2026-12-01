@@ -312,6 +312,15 @@ fn profile_identifiers(entry: &Installed) -> Vec<&String> {
     if entry.main_profile || entry.ids.is_empty() { vec![&entry.bundle_id] } else { entry.ids.values().collect() }
 }
 
+fn require_combined_group(entitlements: &Dictionary, expected: Option<&str>) -> Result<(), String> {
+    let listed = entitlements.get("com.apple.security.application-groups").and_then(Value::as_array);
+    if expected.is_some_and(|group| listed.is_some_and(|values| values.iter().any(|v| v.as_string() == Some(group)))) {
+        Ok(())
+    } else {
+        Err("Apple 未授权三合一共享应用组，安装已停止。请稍后重试。".into())
+    }
+}
+
 fn date(unix: u64) -> String {
     let (y, m, d) = der::civil_from_days((unix / 86400) as i64);
     format!("{y}-{m:02}-{d:02}")
@@ -564,6 +573,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         Some(group) => portal.group_id(team, group).await.map_err(|e| e.to_string())?,
         None => None,
     };
+    if main_profile && group_id.is_none() { return Err("无法创建三合一共享应用组，安装已停止。".into()); }
     status(format!("正在为 {} 准备描述文件", main.name));
     let portal = &portal;
     let answers = futures_util::future::join_all(profile_apps.iter().map(|b| {
@@ -588,6 +598,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     let mut increased_memory = false;
     for (b, answer) in profile_apps.iter().zip(answers) {
         let (grouped, profile) = answer?;
+        if main_profile && !grouped { return Err("无法为三合一分配共享应用组，安装已停止。".into()); }
         let new_id = ids[&b.dir].clone();
         if let (true, Some(group)) = (grouped, &group) {
             let mut d = Dictionary::new();
@@ -602,6 +613,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         }
         let mut entitlements = p.get("Entitlements").and_then(Value::as_dictionary).cloned()
             .ok_or("the profile has no entitlements")?;
+        if main_profile { require_combined_group(&entitlements, group.as_deref())?; }
         if b.dir == main.dir {
             increased_memory = entitlements.get(INCREASED_MEMORY).and_then(Value::as_boolean) == Some(true);
             if opts.increased_memory && !increased_memory {
@@ -933,6 +945,71 @@ mod tests {
         assert!(combined_profile(&main));
         main.id = "com.example.other".into();
         assert!(!combined_profile(&main));
+    }
+
+    #[test]
+    fn a_combined_profile_must_authorize_the_exact_shared_container() {
+        let mut entitlements = Dictionary::new();
+        let expected = Some("group.com.SideStore.SideStore.TEAM");
+        assert!(require_combined_group(&entitlements, expected).is_err());
+        entitlements.insert("com.apple.security.application-groups".into(),
+            Value::Array(vec!["group.com.SideStore.SideStore.OTHER".into()]));
+        assert!(require_combined_group(&entitlements, expected).is_err());
+        entitlements.insert("com.apple.security.application-groups".into(),
+            Value::Array(vec![expected.unwrap().into()]));
+        assert!(require_combined_group(&entitlements, expected).is_ok());
+    }
+
+    #[test]
+    fn shared_profile_survives_real_signing_and_ipa_packaging() {
+        use std::io::{Cursor, Read, Write};
+        use crate::sign::codesign::tests::{blob_at, identity, macho};
+        let directory = std::env::temp_dir().join(format!("baristore-combined-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let input = directory.join("input.ipa");
+        let output = directory.join("output.ipa");
+        let host = "Payload/LiveContainer.app";
+        let extension = format!("{host}/PlugIns/Widget.appex");
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (dir, id) in [(host, "com.kdt.livecontainer"), (extension.as_str(), "com.kdt.livecontainer.Widget")] {
+            let info = Dictionary::from_iter([("CFBundleIdentifier", Value::String(id.into())),
+                ("CFBundleExecutable", "Executable".into()), ("CFBundleVersion", "1".into())]);
+            let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+            archive.start_file(format!("{dir}/Info.plist"), options).unwrap();
+            archive.write_all(&pairing::record::plist_xml(&info)).unwrap();
+            archive.start_file(format!("{dir}/Executable"), options).unwrap();
+            archive.write_all(&macho(0x8000)).unwrap();
+        }
+        std::fs::write(&input, archive.finish().unwrap().into_inner()).unwrap();
+        let mut ipa = Ipa::read(&input, &|_, _| {}).unwrap();
+        let host_id = "com.kdt.livecontainer.T";
+        let ids = BTreeMap::from([(host.into(), host_id.into()), (extension.clone(), format!("{host_id}.Widget"))]);
+        let mut entitlements = Dictionary::from_iter([("application-identifier", Value::String(format!("T.{host_id}")))]);
+        livecontainer_keychain(&mut entitlements, "T");
+        let mut plans = HashMap::from([(host.into(), Signing { new_id: host_id.into(),
+            profile: b"same-host-profile".to_vec(), entitlements: entitlements.clone() })]);
+        let mut edits = HashMap::new();
+        share_host_profile(host, &ids, &mut plans, &mut edits).unwrap();
+        let plan = Plan { identity: identity(), bundles: plans, info_edits: edits, add_files: Vec::new() };
+        bundle::sign(&mut ipa, &plan, &mut |_, _| {}).unwrap();
+        ipa.write(&output).unwrap();
+        let mut result = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+        let mut read = |name: &str| {
+            let mut data = Vec::new();
+            result.by_name(name).unwrap().read_to_end(&mut data).unwrap();
+            data
+        };
+        for (dir, id) in &ids {
+            assert_eq!(read(&format!("{dir}/embedded.mobileprovision")), b"same-host-profile");
+            let info: Dictionary = plist::from_bytes(&read(&format!("{dir}/Info.plist"))).unwrap();
+            assert_eq!(info["CFBundleIdentifier"].as_string(), Some(id.as_str()));
+            let blob = blob_at(&read(&format!("{dir}/Executable")), 5).unwrap();
+            let actual: Dictionary = plist::from_bytes(&blob[8..]).unwrap();
+            assert_eq!(actual, entitlements);
+        }
+        drop(read);
+        drop(result);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
