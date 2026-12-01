@@ -748,6 +748,10 @@ pub async fn refresh_profiles(portal: &Portal<'_>, team: &str, session: &Session
     let fetched = futures_util::future::join_all(wanted.iter().map(|app| async move {
         let profile = portal.profile(team, app).await.map_err(|e| e.to_string())?;
         let p = bundle::profile_plist(&profile)?;
+        if entries.iter().any(|entry| entry.main_profile && entry.bundle_id == app.identifier) {
+            let entitlements = p.get("Entitlements").and_then(Value::as_dictionary).ok_or("描述文件缺少授权信息。")?;
+            require_combined_group(entitlements, Some(&format!("group.com.SideStore.SideStore.{team}")))?;
+        }
         let lists_cert = p.get("DeveloperCertificates").and_then(Value::as_array).into_iter().flatten()
             .any(|c| c.as_data() == Some(cert_der));
         if !lists_cert {

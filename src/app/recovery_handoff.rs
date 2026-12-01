@@ -133,6 +133,7 @@ pub async fn complete(session: &Session, host_id: &str, package: &Package, cert:
     -> Result<(), String> {
     let raw = recovery::read_file(&flow::record_path(), 1 << 20)?;
     let record = PairingRecord::from_bytes(&raw).ok_or("配对记录已失效，请重新配对。")?;
+    let raw = record.handoff_xml(&raw).ok_or("无法准备配对交接文件。")?;
     let mut afc = services::app_container(session, host_id, false).await?;
     give_store(&mut afc, &raw, &record, cert, server).await?;
     give_installer(&mut afc, &raw, package, cert, email, server).await

@@ -41,6 +41,15 @@ impl App {
     async fn prepare_pairing(&self, args: &Args) -> Result<(), String> {
         let default = args.home.join("rp_pairing_file.plist");
         let has_record = flow::load_record().is_some();
+        if has_record && args.pairing.is_none() {
+            let current = flow::record_path();
+            let bytes = recovery::read_file(&current, 1 << 20)?;
+            let stored = PairingRecord::from_bytes(&bytes).and_then(|record| record.imported_xml(&bytes))
+                .ok_or("已有配对记录无法读取，请重新配对。")?;
+            if stored != bytes {
+                state::write_private(&current, &stored).map_err(|e| format!("无法保存配对记录（{e}）。"))?;
+            }
+        }
         let path = match &args.pairing {
             Some(path) => Some(path.as_path()),
             None if !has_record && default.is_file() => {
@@ -56,7 +65,8 @@ impl App {
         if let Some(path) = path {
             let bytes = recovery::read_file(path, 1 << 20)?;
             let record = PairingRecord::from_bytes(&bytes).ok_or("无法读取所选配对记录。请重新选择或在系统设置中配对。")?;
-            state::write_private(&flow::record_path(), &bytes).map_err(|e| format!("无法保存配对记录（{e}）。"))?;
+            let stored = record.imported_xml(&bytes).ok_or("无法准备所选配对记录。")?;
+            state::write_private(&flow::record_path(), &stored).map_err(|e| format!("无法保存配对记录（{e}）。"))?;
             let mut inner = self.inner.lock().unwrap();
             inner.setup.paired = true;
             inner.setup.udid = record.peer.udid;
