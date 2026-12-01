@@ -153,7 +153,7 @@ pub async fn get(http: &reqwest::Client, url: &str, accept: &str) -> Result<reqw
         let why = match &sent {
             Ok(r) if r.status().is_server_error() => format!("HTTP {}", r.status().as_u16()),
             Err(e) if !e.is_timeout() => chain(e),
-            _ => return sent.map_err(|e| if e.is_timeout() { "it did not answer in time".into() } else { chain(&e) }),
+            _ => return sent.map_err(|e| if e.is_timeout() { "服务器响应超时".into() } else { chain(&e) }),
         };
         match waits.next() {
             Some(wait) => {
@@ -211,7 +211,7 @@ pub fn parse_source(doc: &Json, source: &Source) -> (String, Vec<App>) {
         size: v.get("size").and_then(Json::as_u64).unwrap_or(0), sha256: text(v, "sha256"),
         min_os: text(v, "minOSVersion"), notes: text(v, "localizedDescription"),
         warning: if channel.is_empty() { String::new() } else {
-            format!("A beta track ({channel}): pre-release builds may be unstable.")
+            format!("测试更新通道（{channel}）：预发布版本可能不稳定。")
         },
     };
     let mut apps = Vec::new();
@@ -272,30 +272,26 @@ struct Pick {
 
 const PICKS: &[Pick] = &[
     Pick { name: "SideStore", bundle_id: "com.SideStore.SideStore", repo: "SideStore/SideStore", asset: "SideStore.ipa",
-           developer: "SideStore Team", subtitle: "Sideload apps and refresh them on your device", nightly: true,
+           developer: "SideStore Team", subtitle: "在设备上侧载和续签应用", nightly: true,
            recommended: false, category: "stores",
-           description: "An app store that installs and refreshes apps on the device itself over LocalDevVPN. \
-                         BariStore gives it the pairing file and the signing certificate.",
+           description: "通过 LocalDevVPN 直接在设备上安装和续签应用的商店。BariStore 会向它提供配对文件和签名证书。",
            icon: "https://raw.githubusercontent.com/SideStore/SideStore/develop/AltStore/Resources/Icons.xcassets/AppIcon.appiconset/180.png" },
     Pick { name: "LiveContainer + SideStore", bundle_id: "com.kdt.livecontainer", repo: "LiveContainer/LiveContainer",
            asset: "LiveContainer+SideStore.ipa", developer: "LiveContainer", nightly: true, recommended: false,
            category: "stores",
-           subtitle: "Run apps inside one container, with SideStore built in",
-           description: "LiveContainer with SideStore built in. BariStore gives the built-in SideStore the pairing file \
-                         and the signing certificate.",
+           subtitle: "在同一个容器中运行应用，并内置 SideStore",
+           description: "内置 SideStore 的 LiveContainer。BariStore 会向内置 SideStore 提供配对文件和签名证书。",
            icon: "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png" },
     Pick { name: "LiveContainer", bundle_id: "com.kdt.livecontainer", repo: "LiveContainer/LiveContainer",
            asset: "LiveContainer.ipa", developer: "LiveContainer", nightly: true, recommended: true,
            category: "utilities",
-           subtitle: "Run apps without installing them, beyond the 3-app limit",
-           description: "Runs apps inside one app, so a free Apple ID's limit of 3 apps and 10 App IDs no longer \
-                         matters. My Apps › LiveContainer › Give it the certificate turns on its JIT-less mode.",
+           subtitle: "无需逐个安装即可运行应用，突破三个应用的限制",
+           description: "将多个应用放在同一个容器中运行，减少免费 Apple ID 的三个应用和十个 App ID 限制带来的影响。通过“我的应用 > LiveContainer > 将证书交给应用”可启用免 JIT 模式。",
            icon: "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png" },
     Pick { name: "AltStore Classic", bundle_id: "com.rileytestut.AltStore", repo: "altstoreio/AltStore", asset: ".ipa",
-           developer: "Riley Testut", subtitle: "The original alternative app store", nightly: false,
+           developer: "Riley Testut", subtitle: "经典第三方应用商店", nightly: false,
            recommended: false, category: "stores",
-           description: "The original alternative app store. BariStore gives it the pairing file and the signing \
-                         certificate.",
+           description: "经典第三方应用商店。BariStore 会向它提供配对文件和签名证书。",
            // AltStore 2.0's icon, at the commit that added it (the branch moved).
            icon: "https://raw.githubusercontent.com/altstoreio/AltStore/252bea18795f8beef2e1ea5aa8ea4d36427f675c/AltStore/Resources/Assets.xcassets/AppIcon.appiconset/AltStore-180.png" },
 ];
@@ -306,10 +302,10 @@ fn release_version(rel: &Json, asset: &Json, channel: &str, pick: &Pick) -> Vers
     let upper = format!("{title}\n{body}").to_uppercase();
     let mut warning = String::new();
     if channel == "nightly" {
-        warning = "Nightly builds are pre-release and may be unstable.".into();
+        warning = "每日构建属于预发布版本，可能不稳定。".into();
     }
     if upper.contains("OUTDATED") {
-        warning = "The developers mark this build as outdated and recommend the nightly.".into();
+        warning = "开发者已将此版本标为过时，并建议使用每日构建。".into();
     }
     let digest = text(asset, "digest");
     Version {
@@ -402,9 +398,9 @@ pub async fn refresh() -> (Vec<App>, Vec<Source>) {
         let s = s.clone();
         async move {
             let doc = match get(&http, &s.url, "application/json").await {
-                Ok(r) if r.status().is_success() => r.json::<Json>().await.map_err(|e| format!("not an AltSource: {}", chain(&e))),
-                Ok(r) => Err(format!("the source answered HTTP {}", r.status().as_u16())),
-                Err(e) => Err(format!("could not reach the source ({e})")),
+                Ok(r) if r.status().is_success() => r.json::<Json>().await.map_err(|e| format!("内容不是有效的 AltSource 应用源：{}", chain(&e))),
+                Ok(r) => Err(format!("应用源返回 HTTP {}", r.status().as_u16())),
+                Err(e) => Err(format!("无法连接应用源（{e}）")),
             };
             if let Err(e) = &doc {
                 logf!("store: {}: {e}", s.url);
@@ -495,7 +491,7 @@ pub async fn ipa_names(v: &Version) -> Result<Vec<String>, String> {
             let resp = http.get(&v.url).header("Range", range).send().await.map_err(|e| e.to_string())?;
             // A host that ignores ranges would send the whole IPA: stop.
             if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                return Err(format!("the host does not answer range requests (HTTP {})", resp.status().as_u16()));
+                return Err(format!("服务器不支持分段请求（HTTP {}）", resp.status().as_u16()));
             }
             let total = resp.headers().get("content-range").and_then(|h| h.to_str().ok())
                 .and_then(|h| h.rsplit('/').next()).and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
@@ -508,7 +504,7 @@ pub async fn ipa_names(v: &Version) -> Result<Vec<String>, String> {
     // a comment of up to 64 KiB.
     let (_, total) = get("bytes=0-0".into()).await?;
     if total < 22 {
-        return Err("the host did not say how large the IPA is".into());
+        return Err("服务器未提供 IPA 大小".into());
     }
     let tail_start = total.saturating_sub(65_558);
     let (tail, _) = get(format!("bytes={tail_start}-{}", total - 1)).await?;
@@ -519,15 +515,15 @@ pub async fn ipa_names(v: &Version) -> Result<Vec<String>, String> {
                 Some(rel) => tail.get(rel as usize..).unwrap_or_default().to_vec(),
                 None => get(format!("bytes={record}-{}", record + 55)).await?.0,
             };
-            zip64_directory(&bytes).ok_or("the IPA's ZIP64 directory cannot be read")?
+            zip64_directory(&bytes).ok_or("无法读取 IPA 的 ZIP64 目录")?
         }
-        None => return Err("the IPA's zip directory cannot be read".into()),
+        None => return Err("无法读取 IPA 的 ZIP 目录".into()),
     };
     if size > 64 << 20 {
-        return Err("the IPA's zip directory is too large".into());
+        return Err("IPA 的 ZIP 目录过大".into());
     }
     let dir = match at.checked_sub(tail_start) {
-        Some(rel) => tail.get(rel as usize..rel as usize + size as usize).ok_or("short zip directory")?.to_vec(),
+        Some(rel) => tail.get(rel as usize..rel as usize + size as usize).ok_or("ZIP 目录不完整")?.to_vec(),
         None => get(format!("bytes={at}-{}", at + size - 1)).await?.0,
     };
     Ok(directory_names(&dir))
@@ -610,9 +606,9 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
         }
     }
     let resp = client().get(&v.url).timeout(Duration::from_secs(1800)).send().await
-        .map_err(|e| format!("download failed: {e}"))?;
+        .map_err(|e| format!("下载失败：{e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("download failed: HTTP {}", resp.status()));
+        return Err(format!("下载失败：HTTP {}", resp.status()));
     }
     let total = resp.content_length().unwrap_or(v.size);
     // Streamed to disk: only one chunk is in memory at a time.
@@ -622,7 +618,7 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
     let (mut done, mut head) = (0u64, Vec::new());
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("download broke: {e}"))?;
+        let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
         if head.len() < 2 {
             head.extend_from_slice(&chunk[..chunk.len().min(2)]);
         }
@@ -635,13 +631,13 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
     if let Err(e) = file.sync_all() { return fail(format!("无法保存下载的文件（{e}）。")); }
     drop(file);
     if v.size > 0 && done != v.size {
-        return fail(format!("download incomplete ({done} of {} bytes)", v.size));
+        return fail(format!("下载不完整（已接收 {done} / {} 字节）", v.size));
     }
     if !v.sha256.is_empty() && hex::encode(hasher.finalize()) != v.sha256.to_lowercase() {
-        return fail("the download does not match its published SHA-256".into());
+        return fail("下载文件与发布的 SHA-256 校验值不符".into());
     }
     if head.get(..2) != Some(b"PK") {
-        return fail("the download is not an IPA".into());
+        return fail("下载内容不是 IPA 安装包".into());
     }
     std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
     Ok(path)

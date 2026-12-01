@@ -129,8 +129,7 @@ const ENCRYPTED_DATA: &str = "1.2.840.113549.1.7.6";
 const KEY_BAG: &str = "1.2.840.113549.1.12.10.1.1";
 const SHROUDED_KEY_BAG: &str = "1.2.840.113549.1.12.10.1.2";
 const CERT_BAG: &str = "1.2.840.113549.1.12.10.1.3";
-const OLD_ENCRYPTION: &str = "This .p12 uses an older encryption BariStore cannot open. Export the certificate from \
-    BariStore (Options › Apple ID › Certificates › Export) and import that file.";
+const OLD_ENCRYPTION: &str = "此 .p12 使用 BariStore 不支持的旧加密方式。请在原设备的 BariStore 中通过“选项 > Apple ID > 证书 > 导出”重新导出，再导入新文件。";
 
 fn is(t: &der::Tlv, dotted: &str) -> bool {
     t.raw == der::oid(dotted).as_slice()
@@ -139,7 +138,7 @@ fn is(t: &der::Tlv, dotted: &str) -> bool {
 /// The parts of a SEQUENCE (or of an explicit [n] wrapper).
 fn parts<'a>(t: &der::Tlv<'a>) -> Result<Vec<der::Tlv<'a>>, String> {
     if t.tag & 0x20 == 0 {
-        return Err("not a .p12 file BariStore can read".into());
+        return Err("此 .p12 文件格式不受 BariStore 支持".into());
     }
     der::children(t.content)
 }
@@ -190,7 +189,7 @@ fn decrypt(alg: &der::Tlv, data: &[u8], password: &str) -> Result<Vec<u8>, Strin
         _ => cbc::Decryptor::<aes::Aes256>::new_from_slices(&key, &iv).map_err(|e| e.to_string())?
             .decrypt_padded_vec_mut::<Pkcs7>(data),
     };
-    opened.map_err(|_| "Wrong password.".to_string())
+    opened.map_err(|_| "证书密码错误。".to_string())
 }
 
 /// The content of a ContentInfo of type data: [0] { OCTET STRING }.
@@ -199,11 +198,11 @@ fn data_content<'a>(info: &[der::Tlv<'a>]) -> Result<&'a [u8], String> {
         [kind, wrapped, ..] if is(kind, DATA) && wrapped.tag == 0xA0 => {
             let octets = first(wrapped.content)?;
             if octets.tag != 0x04 {
-                return Err("not a .p12 file BariStore can read".into());
+                return Err("此 .p12 文件格式不受 BariStore 支持".into());
             }
             Ok(octets.content)
         }
-        _ => Err("not a .p12 file BariStore can read".into()),
+        _ => Err("此 .p12 文件格式不受 BariStore 支持".into()),
     }
 }
 
@@ -211,7 +210,7 @@ fn data_content<'a>(info: &[der::Tlv<'a>]) -> Result<&'a [u8], String> {
 /// BariStore, OpenSSL 3 and current Apple tools write it).
 pub fn open(p12: &[u8], password: &str) -> Result<(Vec<u8>, RsaPrivateKey), String> {
     let pfx = parts(&first(p12)?)?;
-    let auth_safe = data_content(&parts(pfx.get(1).ok_or("not a .p12 file BariStore can read")?)?)?;
+    let auth_safe = data_content(&parts(pfx.get(1).ok_or("此 .p12 文件格式不受 BariStore 支持")?)?)?;
     let (mut certs, mut keys) = (Vec::new(), Vec::new());
     for info in parts(&first(auth_safe)?)? {
         let info = parts(&info)?;
@@ -237,17 +236,17 @@ pub fn open(p12: &[u8], password: &str) -> Result<(Vec<u8>, RsaPrivateKey), Stri
                 keys.push(value.raw.to_vec());
             } else if is(kind, SHROUDED_KEY_BAG) {
                 let shrouded = parts(&value)?;
-                let sealed = shrouded.get(1).ok_or("not a .p12 file BariStore can read")?;
+                let sealed = shrouded.get(1).ok_or("此 .p12 文件格式不受 BariStore 支持")?;
                 keys.push(decrypt(&shrouded[0], sealed.content, password)?);
             }
         }
     }
-    let key = keys.first().ok_or("The .p12 holds no private key.")?;
-    let key = RsaPrivateKey::from_pkcs8_der(key).map_err(|_| "Wrong password, or not an RSA key.".to_string())?;
+    let key = keys.first().ok_or("此 .p12 文件不包含私钥。")?;
+    let key = RsaPrivateKey::from_pkcs8_der(key).map_err(|_| "密码错误，或文件中的私钥不是 RSA 密钥。".to_string())?;
     let public = key.to_public_key().to_pkcs1_der().map_err(|e| e.to_string())?;
     let cert = certs.into_iter().find(|c| der::cert_info(c)
         .is_ok_and(|i| i.spki.windows(public.as_bytes().len()).any(|w| w == public.as_bytes())))
-        .ok_or("The .p12 holds no certificate for its key.")?;
+        .ok_or("此 .p12 中没有与私钥匹配的证书。")?;
     Ok((cert, key))
 }
 
@@ -306,7 +305,7 @@ mod tests {
         let ours = pkcs12(&cert, &key, "pw-1", "BariStore").unwrap();
         let (c, k) = open(&ours, "pw-1").unwrap();
         assert_eq!((c, k), (cert.clone(), key.clone()));
-        assert_eq!(open(&ours, "pw-2").unwrap_err(), "Wrong password.");
+        assert_eq!(open(&ours, "pw-2").unwrap_err(), "证书密码错误。");
         let theirs = dir.join("o.p12");
         let out = std::process::Command::new("openssl")
             .args(["pkcs12", "-export", "-inkey", key_path.to_str().unwrap(), "-in", cert_path.to_str().unwrap(),

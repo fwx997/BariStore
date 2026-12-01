@@ -154,8 +154,7 @@ pub async fn endpoint() -> Result<(String, u16), OpenError> {
             return Err(OpenError::NoVpn(NO_ROUTE.into()));
         }
     }
-    Err(OpenError::Failed("LocalDevVPN is connected, but the device does not answer. Restart the device and try \
-        again.".into()))
+    Err(OpenError::Failed("LocalDevVPN 已连接，但设备未响应。请重启设备后重试。".into()))
 }
 
 pub struct Tunnel {
@@ -179,9 +178,9 @@ impl Tunnel {
             Err(VerifyError::Other(why)) => return Err(OpenError::Failed(format!("pair-verify: {why}"))),
         };
         logf!("device: pair-verify ok");
-        let port = control.create_tcp_listener().await.map_err(|e| OpenError::Failed(format!("tunnel listener: {e}")))?;
+        let port = control.create_tcp_listener().await.map_err(|e| OpenError::Failed(format!("隧道监听器创建失败：{e}")))?;
         let tunnel = TcpStream::connect((host, port)).await
-            .map_err(|e| OpenError::Failed(format!("tunnel port {port}: {e}")))?;
+            .map_err(|e| OpenError::Failed(format!("连接隧道端口 {port} 失败：{e}")))?;
         let _ = tunnel.set_nodelay(true);
         let (r, w) = tunnel.into_split();
         let (mut reader, mut writer) = tls_psk::connect(r, w, &control.psk).await
@@ -198,12 +197,12 @@ impl Tunnel {
             got.extend(reader.read().await.map_err(|e| OpenError::Failed(format!("CDTunnel: {e}")))?);
             if got.len() >= 10 {
                 if &got[..8] != b"CDTunnel" {
-                    return Err(OpenError::Failed("CDTunnel answer without its magic".into()));
+                    return Err(OpenError::Failed("CDTunnel 响应缺少格式标记".into()));
                 }
                 let len = u16::from_be_bytes([got[8], got[9]]) as usize;
                 if got.len() >= 10 + len {
                     let info: Json = serde_json::from_slice(&got[10..10 + len])
-                        .map_err(|e| OpenError::Failed(format!("CDTunnel JSON: {e}")))?;
+                        .map_err(|e| OpenError::Failed(format!("无法读取 CDTunnel 数据：{e}")))?;
                     break (info, got[10 + len..].to_vec());
                 }
             }
@@ -216,7 +215,7 @@ impl Tunnel {
             .and_then(|p| p.as_u64().or_else(|| p.as_str().and_then(|s| s.parse().ok())))
             .and_then(|p| u16::try_from(p).ok());
         let (Some(client), Some(server), Some(rsd_port)) = (client, server, rsd_port) else {
-            return Err(OpenError::Failed(format!("incomplete CDTunnel answer: {info}")));
+            return Err(OpenError::Failed(format!("CDTunnel 响应不完整：{info}")));
         };
         let mtu = info.pointer("/clientParameters/mtu").and_then(Json::as_u64).unwrap_or(1280) as usize;
         logf!("device: tunnel {client} -> {server}, RSD port {rsd_port}, MTU {mtu}");
@@ -237,7 +236,7 @@ impl Tunnel {
                     }
                     Err(e) => {
                         logf!("device: tunnel closed: {e}");
-                        inbound.link_down(format!("the tunnel closed: {e}"));
+                        inbound.link_down(format!("隧道已关闭：{e}"));
                         return;
                     }
                 }
@@ -279,7 +278,7 @@ impl Session {
                 return Ok(*p);
             }
         }
-        Err(format!("the device does not offer {} (Developer Mode off?)", names[0]))
+        Err(format!("设备不提供 {}，请检查开发者模式是否开启", names[0]))
     }
 
     pub async fn connect(&self, names: &[&str]) -> Result<TcpConn, String> {

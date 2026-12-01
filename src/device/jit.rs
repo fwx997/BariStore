@@ -57,8 +57,8 @@ async fn cryptexd(session: &Session, routine: &str, argv: Xpc, files: &[(u64, &[
         x.send_file(*id, data).await?;
     }
     let reply = tokio::time::timeout(Duration::from_secs(300), x.recv()).await
-        .map_err(|_| format!("cryptexd did not answer {routine}"))??.to_plist();
-    let mut reply = reply.into_dictionary().ok_or("cryptexd answered without a dictionary")?;
+        .map_err(|_| format!("开发者映像服务 cryptexd 未响应 {routine}"))??.to_plist();
+    let mut reply = reply.into_dictionary().ok_or("开发者映像服务 cryptexd 返回了无效数据")?;
     if let Some(err) = reply.get("cferr").and_then(Value::as_dictionary) {
         let text = err.get("cferr_userinfo").and_then(Value::as_dictionary)
             .and_then(|u| u.get("NSLocalizedDescription")).and_then(Value::as_string).unwrap_or("error");
@@ -84,7 +84,7 @@ fn cryptex_identity(manifest: &Dictionary) -> Result<Dictionary, String> {
         .filter_map(Value::as_dictionary)
         .find(|i| get(i, "Info").and_then(Value::as_dictionary).and_then(|i| get(i, "Variant"))
             .and_then(Value::as_string).is_some_and(|v| v.ends_with("Developer Disk Image Cryptex")))
-        .cloned().ok_or_else(|| "the disk image's BuildManifest has no cryptex identity".into())
+        .cloned().ok_or_else(|| "磁盘映像的 BuildManifest 缺少 cryptex 身份".into())
 }
 
 fn manifest_entry<'a>(identity: &'a Dictionary, key: &str) -> Option<&'a Dictionary> {
@@ -93,12 +93,12 @@ fn manifest_entry<'a>(identity: &'a Dictionary, key: &str) -> Option<&'a Diction
 
 fn number(v: Option<&Value>, key: &str) -> Result<u64, String> {
     match v {
-        Some(Value::Integer(i)) => i.as_unsigned().ok_or(format!("{key} is negative")),
+        Some(Value::Integer(i)) => i.as_unsigned().ok_or(format!("{key} 的值不能为负数")),
         Some(Value::String(s)) => {
             let t = s.trim_start_matches("0x");
             u64::from_str_radix(t, if t.len() == s.len() { 10 } else { 16 }).map_err(|_| format!("{key}: {s}"))
         }
-        _ => Err(format!("the cryptex identity has no {key}")),
+        _ => Err(format!("cryptex 身份缺少 {key}")),
     }
 }
 
@@ -111,7 +111,7 @@ pub async fn ddi_download_size() -> Result<u64, String> {
     let manifest_bytes = match std::fs::read(&manifest_path) {
         Ok(b) if !b.is_empty() => b,
         _ => http.get(format!("{DDI_BASE}/BuildManifest.plist")).send().await.and_then(|r| r.error_for_status())
-            .map_err(|e| format!("disk image: {e}"))?.bytes().await.map_err(|e| e.to_string())?.to_vec(),
+            .map_err(|e| format!("磁盘映像错误：{e}"))?.bytes().await.map_err(|e| e.to_string())?.to_vec(),
     };
     let manifest: Dictionary = plist::from_bytes(&manifest_bytes).map_err(|e| format!("BuildManifest: {e}"))?;
     let identity = cryptex_identity(&manifest)?;
@@ -143,13 +143,13 @@ async fn ddi_files(progress: &(dyn Fn(String) + Send + Sync)) -> Result<(Diction
                 }
             }
             let bytes = http.get(format!("{DDI_BASE}/{name}")).timeout(Duration::from_secs(900)).send().await
-                .and_then(|r| r.error_for_status()).map_err(|e| format!("disk image download failed: {e}"))?
-                .bytes().await.map_err(|e| format!("disk image download failed: {e}"))?.to_vec();
+                .and_then(|r| r.error_for_status()).map_err(|e| format!("下载磁盘映像失败：{e}"))?
+                .bytes().await.map_err(|e| format!("下载磁盘映像失败：{e}"))?.to_vec();
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
             Ok(bytes)
         }
     };
-    progress("Downloading the developer disk image".into());
+    progress("正在下载开发者磁盘映像".into());
     let manifest: Dictionary = plist::from_bytes(&fetch("BuildManifest.plist".into()).await?)
         .map_err(|e| format!("BuildManifest: {e}"))?;
     let identity = cryptex_identity(&manifest)?;
@@ -157,7 +157,7 @@ async fn ddi_files(progress: &(dyn Fn(String) + Send + Sync)) -> Result<(Diction
     for key in PAYLOADS {
         let name = manifest_entry(&identity, key).and_then(|e| get(e, "Info")).and_then(Value::as_dictionary)
             .and_then(|i| get(i, "Path")).and_then(Value::as_string)
-            .ok_or(format!("the manifest names no file for {key}"))?;
+            .ok_or(format!("映像清单未指定 {key} 对应的文件"))?;
         payloads.push(fetch(name.to_string()).await?);
     }
     Ok((identity, payloads))
@@ -175,16 +175,16 @@ async fn cryptex_ticket(identity: &Dictionary, chip: &Dictionary, nonce: &[u8]) 
     put("Cryptex1,ProductClass", Value::Integer(number(get(identity, "Cryptex1,ProductClass"), "Cryptex1,ProductClass")?.into()));
     for key in ["Cryptex1,Type", "Cryptex1,SubType", "Cryptex1,UseProductClass", "Cryptex1,NonceDomain",
                 "Cryptex1,Version", "Cryptex1,PreauthorizationVersion"] {
-        put(key, get(identity, key).cloned().ok_or(format!("the cryptex identity has no {key}"))?);
+        put(key, get(identity, key).cloned().ok_or(format!("cryptex 身份缺少 {key}"))?);
     }
     put("Cryptex1,Nonce", Value::Data(nonce.to_vec()));
     let production = match get(chip, "img4_chip_cpro") {
         Some(Value::Boolean(b)) => *b,
         Some(Value::Integer(i)) => i.as_unsigned().unwrap_or(0) != 0,
-        _ => return Err("the device did not say whether it is a production device".into()),
+        _ => return Err("设备未返回生产型号状态".into()),
     };
     put("Cryptex1,ProductionMode", Value::Boolean(production));
-    let field = |k: &str| get(chip, k).and_then(Value::as_unsigned_integer).ok_or(format!("the device sent no {k}"));
+    let field = |k: &str| get(chip, k).and_then(Value::as_unsigned_integer).ok_or(format!("设备未返回 {k}"));
     let mut udid = field("img4_chip_chip")?.to_be_bytes().to_vec();
     udid.extend_from_slice(&field("img4_chip_ecid")?.to_be_bytes());
     put("Cryptex1,UDID", Value::Data(udid));
@@ -205,14 +205,14 @@ async fn cryptex_ticket(identity: &Dictionary, chip: &Dictionary, nonce: &[u8]) 
     let text = crate::store::client().post(TSS_URL)
         .header("Cache-Control", "no-cache").header("Content-type", "text/xml; charset=\"utf-8\"")
         .header("User-Agent", "InetURL/1.0").body(body).timeout(Duration::from_secs(60)).send().await
-        .map_err(|e| format!("Apple's signing server: {e}"))?.text().await.map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Apple 签名服务器请求失败：{e}"))?.text().await.map_err(|e| e.to_string())?;
     let Some((_, plist_text)) = text.split_once("REQUEST_STRING=") else {
         let why = text.split("&REQUEST_STRING=").next().unwrap_or(&text).chars().take(200).collect::<String>();
-        return Err(format!("Apple's signing server refused the disk image ({why})"));
+        return Err(format!("Apple 签名服务器拒绝了此磁盘映像（{why}）"));
     };
-    let reply: Dictionary = plist::from_bytes(plist_text.as_bytes()).map_err(|e| format!("TSS answer: {e}"))?;
+    let reply: Dictionary = plist::from_bytes(plist_text.as_bytes()).map_err(|e| format!("无法读取 TSS 签名响应：{e}"))?;
     reply.get("Cryptex1,Ticket").or_else(|| reply.get("ApImg4Ticket")).and_then(Value::as_data).map(<[u8]>::to_vec)
-        .ok_or_else(|| "Apple's answer has no Cryptex1 ticket".into())
+        .ok_or_else(|| "Apple 响应缺少 Cryptex1 签名票据".into())
 }
 
 /// Installs the developer disk image unless it already is. True when it was
@@ -222,21 +222,21 @@ pub async fn ensure_ddi(session: &Session, progress: &(dyn Fn(String) + Send + S
         return Ok(false);
     }
     let (identity, payloads) = ddi_files(progress).await?;
-    progress("Asking Apple to sign the disk image for this device".into());
+    progress("正在请求 Apple 为此设备签署磁盘映像".into());
     let chip = cryptexd(session, "read-personalization-id", d(vec![]), &[]).await?
-        .and_then(Value::into_dictionary).ok_or("cryptexd sent no personalization identifiers")?;
+        .and_then(Value::into_dictionary).ok_or("cryptexd 未返回设备专属标识")?;
     let domain = number(get(&identity, "Cryptex1,NonceDomain"), "Cryptex1,NonceDomain")?;
     let blob = cryptexd(session, "get-nonce", d(vec![("nonce-domain-handle", Xpc::Uint(domain))]), &[]).await?
         .and_then(Value::into_dictionary).and_then(|a| a.get("nonce").and_then(Value::as_data).map(<[u8]>::to_vec))
-        .ok_or("cryptexd sent no nonce")?;
+        .ok_or("cryptexd 未返回随机数")?;
     // A 2-byte lead, the nonce, then its length as little-endian u32.
     let len = blob.len().checked_sub(4).map(|at| u32::from_le_bytes(blob[at..].try_into().unwrap()) as usize)
-        .filter(|len| blob.len() >= 6 && 2 + len <= blob.len()).ok_or("cryptexd sent a malformed nonce")?;
+        .filter(|len| blob.len() >= 6 && 2 + len <= blob.len()).ok_or("cryptexd 返回的随机数格式无效")?;
     let ticket = cryptex_ticket(&identity, &chip, &blob[2..2 + len]).await?;
-    progress("Installing the developer disk image".into());
+    progress("正在安装开发者磁盘映像".into());
     let uint = |k: &str| get(&identity, k).and_then(Value::as_unsigned_integer).map(Xpc::Uint)
-        .ok_or(format!("the cryptex identity has no {k}"));
-    let pass = |k: &str| get(&identity, k).map(Xpc::from_plist).ok_or(format!("the cryptex identity has no {k}"));
+        .ok_or(format!("cryptex 身份缺少 {k}"));
+    let pass = |k: &str| get(&identity, k).map(Xpc::from_plist).ok_or(format!("cryptex 身份缺少 {k}"));
     let properties = d(vec![
         ("Cryptex1,UseProductClass", pass("Cryptex1,UseProductClass")?),
         ("MountedCryptex", Xpc::Bool(false)),
@@ -298,13 +298,13 @@ async fn launch(session: &Session, bundle_id: &str, stopped: bool) -> Result<u64
     ]);
     x.send(&request, true).await?;
     let reply = tokio::time::timeout(Duration::from_secs(60), x.recv()).await
-        .map_err(|_| "the device did not answer the launch".to_string())??.to_plist();
-    let reply = reply.into_dictionary().ok_or("the launch answer is not a dictionary")?;
+        .map_err(|_| "设备未响应启动请求".to_string())??.to_plist();
+    let reply = reply.into_dictionary().ok_or("启动响应格式无效")?;
     let Some(output) = reply.get("CoreDevice.output").and_then(Value::as_dictionary) else {
-        return Err(format!("the device did not launch the app: {:?}", reply.get("CoreDevice.error")));
+        return Err(format!("设备未能启动应用：{:?}", reply.get("CoreDevice.error")));
     };
     output.get("processToken").and_then(Value::as_dictionary).and_then(|t| t.get("processIdentifier"))
-        .and_then(Value::as_unsigned_integer).ok_or_else(|| "the launch answer has no process id".into())
+        .and_then(Value::as_unsigned_integer).ok_or_else(|| "启动响应缺少进程标识".into())
 }
 
 // ------------------------------------------------------------- debugserver
@@ -427,7 +427,7 @@ async fn serve(gdb: &mut Gdb, script: Script) -> Result<(), String> {
         let stop = gdb.command("c").await?;
         let (Some(tid), Some(pc)) = (thread_of(&stop).map(str::to_string), register(&stop, "20")) else {
             if stop.starts_with('W') || stop.starts_with('X') {
-                return Err("the app quit".into());
+                return Err("应用已退出".into());
             }
             continue;
         };
@@ -460,7 +460,7 @@ async fn serve(gdb: &mut Gdb, script: Script) -> Result<(), String> {
                         let mut page = x0;
                         if page == 0 {
                             let r = gdb.command(&format!("_M{x1:x},rx")).await?;
-                            page = u64::from_str_radix(r.trim(), 16).map_err(|_| format!("no RX memory: {r}"))?;
+                            page = u64::from_str_radix(r.trim(), 16).map_err(|_| format!("没有可读可执行内存：{r}"))?;
                         }
                         prepare_region(gdb, page, x1).await?;
                         gdb.command(&format!("P0={};thread:{tid};", le_hex(page))).await?;
@@ -484,12 +484,12 @@ pub async fn enable(session: &Session, bundle_id: &str, name: &str, progress: &(
     -> Result<String, String>
 {
     let script = script_for(name);
-    progress(format!("Starting {name}"));
+    progress(format!("正在启动 {name}"));
     // An app that is only attached and detached starts running: one started
     // stopped stayed frozen after the detach (owner: JITProbe hung).
     let pid = launch(session, bundle_id, script != Script::Detach).await?;
     logf!("jit: {bundle_id} launched as pid {pid}");
-    progress("Attaching the debugger".into());
+    progress("正在连接调试器".into());
     let mut gdb = Gdb { conn: session.connect(&[DEBUG_PROXY]).await?, ack: true };
     let step = Duration::from_secs(20);
     let attach = tokio::time::timeout(step, async {
@@ -498,12 +498,12 @@ pub async fn enable(session: &Session, bundle_id: &str, name: &str, progress: &(
             gdb.ack = false;
         }
         gdb.command(&format!("vAttach;{pid:x}")).await
-    }).await.map_err(|_| "debugserver did not answer".to_string())??;
+    }).await.map_err(|_| "调试服务 debugserver 未响应".to_string())??;
     if attach.starts_with('E') {
-        return Err(format!("debugserver could not attach ({attach})."));
+        return Err(format!("调试服务 debugserver 无法连接应用（{attach}）。"));
     }
     if script != Script::Detach {
-        progress(format!("{name} is running; serving its JIT requests"));
+        progress(format!("{name} 正在运行，正在处理其 JIT 请求"));
         serve(&mut gdb, script).await?;
     }
     let _ = tokio::time::timeout(step, gdb.command("D")).await;
@@ -511,9 +511,9 @@ pub async fn enable(session: &Session, bundle_id: &str, name: &str, progress: &(
         // Attach and detach is all JIT took before iOS 26. On iPhones with
         // TXM it only marks the app as debugged: memory becomes executable
         // only through the brk requests apps made for iOS 26 send.
-        return Ok(format!("{name} started with JIT."));
+        return Ok(format!("{name} 已启用 JIT 启动。"));
     }
-    Ok(format!("JIT is on for {name}."))
+    Ok(format!("{name} 的 JIT 已开启。"))
 }
 
 #[cfg(test)]

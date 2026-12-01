@@ -52,7 +52,7 @@ pub struct PortalError {
 
 impl std::fmt::Display for PortalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.code == 0 { write!(f, "{}", self.message) } else { write!(f, "{} (Apple code {})", self.message, self.code) }
+        if self.code == 0 { write!(f, "{}", self.message) } else { write!(f, "{}（Apple 错误码 {}）", self.message, self.code) }
     }
 }
 
@@ -113,10 +113,10 @@ impl Portal<'_> {
         let a = self.gs.portal_headers().await.map_err(err)?;
         let mut h = self.gs.base_headers(false);
         for (k, v) in a.pairs() {
-            h.insert(k, v.parse().map_err(|_| err("bad anisette header"))?);
+            h.insert(k, v.parse().map_err(|_| err("Anisette 请求头格式无效"))?);
         }
-        h.insert("X-Apple-GS-Token", self.account.xcode_token.parse().map_err(|_| err("bad token"))?);
-        h.insert("X-Apple-I-Identity-Id", self.account.adsid.parse().map_err(|_| err("bad adsid"))?);
+        h.insert("X-Apple-GS-Token", self.account.xcode_token.parse().map_err(|_| err("登录令牌格式无效"))?);
+        h.insert("X-Apple-I-Identity-Id", self.account.adsid.parse().map_err(|_| err("Apple 账号标识格式无效"))?);
         Ok(h)
     }
 
@@ -132,11 +132,11 @@ impl Portal<'_> {
         }
         let resp = self.gs.http.post(&url).headers(self.headers().await?)
             .body(crate::pairing::record::plist_xml(&body)).send().await
-            .map_err(|e| err(format!("developer services: {e}")))?;
+            .map_err(|e| err(format!("Apple 开发者服务请求失败：{e}")))?;
         let status = resp.status();
         let text = resp.text().await.map_err(|e| err(e.to_string()))?;
         let reply: Dictionary = plist::from_bytes(text.as_bytes())
-            .map_err(|_| err(format!("developer services answered HTTP {status}: {}", text.chars().take(160).collect::<String>())))?;
+            .map_err(|_| err(format!("Apple 开发者服务返回 HTTP {status}：{}", text.chars().take(160).collect::<String>())))?;
         let code = reply.get("resultCode").and_then(Value::as_signed_integer).unwrap_or(0);
         if code != 0 {
             let message = reply.get("userString").or(reply.get("resultString"))
@@ -238,7 +238,7 @@ impl Portal<'_> {
                 return Ok(cert);
             }
         }
-        Err(err("Apple issued a certificate but does not list it yet; try again in a minute"))
+        Err(err("Apple 已签发证书，但列表尚未更新，请稍后重试。"))
     }
 
     /// Options › Apple ID › Certificates › Import: the key of a certificate
@@ -249,12 +249,11 @@ impl Portal<'_> {
         let modulus = key.to_public_key().to_pkcs1_der().map_err(|e| err(e.to_string()))?.as_bytes().to_vec();
         let info = der::cert_info(cert_der).map_err(err)?;
         if !spki_matches(info.spki, &modulus) {
-            return Err(err("The key in the file does not belong to its certificate."));
+            return Err(err("文件中的私钥与证书不匹配。"));
         }
         let listed = self.certificates(team).await?.into_iter()
             .find(|c| c.get("certContent").and_then(Value::as_data) == Some(cert_der))
-            .ok_or_else(|| err("This Apple ID does not list that certificate: it belongs to another Apple ID, or it \
-                                was revoked. Export it again where BariStore signs with it."))?;
+            .ok_or_else(|| err("此 Apple ID 中没有该证书：它可能属于其他账号，或已被吊销。请在仍使用它签名的 BariStore 设备上重新导出。"))?;
         let der = key.to_pkcs8_der().map_err(|e| err(e.to_string()))?;
         state::write_private(&state::path("signing-key.der"), der.as_bytes()).map_err(|e| err(e.to_string()))?;
         Ok(DevCert::listed(&listed, cert_der, key.clone()).serial)
@@ -270,7 +269,7 @@ impl Portal<'_> {
         body.insert("identifier".into(), Value::String(identifier.into()));
         body.insert("name".into(), Value::String(clean_name(name)));
         let r = self.call("addAppId", Some(team), body).await?;
-        r.get("appId").and_then(Value::as_dictionary).map(to_app_id).ok_or_else(|| err("addAppId answered without an App ID"))
+        r.get("appId").and_then(Value::as_dictionary).map(to_app_id).ok_or_else(|| err("Apple 注册响应未包含 App ID"))
     }
 
     pub async fn update_features(&self, team: &str, app: &AppId, features: Dictionary) -> Result<AppId, PortalError> {
@@ -321,7 +320,7 @@ impl Portal<'_> {
         let r = self.call("downloadTeamProvisioningProfile", Some(team), body).await?;
         r.get("provisioningProfile").and_then(Value::as_dictionary)
             .and_then(|p| p.get("encodedProfile")).and_then(Value::as_data).map(<[u8]>::to_vec)
-            .ok_or_else(|| err("Apple sent no provisioning profile"))
+            .ok_or_else(|| err("Apple 未返回描述文件"))
     }
 
     /// Increased Memory Limit on an App ID (works on free teams, as GetMoreRam
@@ -346,7 +345,7 @@ impl Portal<'_> {
             Ok(())
         } else {
             let status = resp.status();
-            Err(err(format!("Apple refused Increased Memory Limit (HTTP {status}): {}",
+            Err(err(format!("Apple 未授权提高内存上限（HTTP {status}）：{}",
                 resp.text().await.unwrap_or_default().chars().take(200).collect::<String>())))
         }
     }

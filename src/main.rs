@@ -66,7 +66,7 @@ fn main() -> ExitCode {
     match runtime.block_on(run(args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("baristore: {message}");
+            eprintln!("BariStore 操作失败：{message}");
             ExitCode::FAILURE
         }
     }
@@ -469,9 +469,9 @@ fn supervise() -> ExitCode {
 /// address it was given until Options › Quit or an update ends it.
 async fn serve() -> Result<(), String> {
     let _lock = recovery::profile_lock()?;
-    let spec = std::env::var(SERVE).map_err(|_| "not started by baristore".to_string())?;
-    let (port, token) = spec.split_once(' ').ok_or("bad BARISTORE_SERVE")?;
-    let port: u16 = port.parse().map_err(|_| "bad port")?;
+    let spec = std::env::var(SERVE).map_err(|_| "请通过 baristore 启动此服务".to_string())?;
+    let (port, token) = spec.split_once(' ').ok_or("BARISTORE_SERVE 启动参数无效")?;
+    let port: u16 = port.parse().map_err(|_| "端口参数无效")?;
     logf!("baristore {} starting (pid {})", env!("CARGO_PKG_VERSION"), std::process::id());
     let store = app::App::new();
     web::serve(store, port, token).await?;

@@ -36,10 +36,10 @@ pub enum PairError {
 impl std::fmt::Display for PairError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PairError::WrongCode => write!(f, "the code entered on the device did not match"),
-            PairError::Rejected(why) => write!(f, "the device cancelled the pairing ({why})"),
-            PairError::Protocol(why) => write!(f, "unexpected pairing message: {why}"),
-            PairError::Io(e) => write!(f, "the connection broke: {e}"),
+            PairError::WrongCode => write!(f, "设备上输入的配对码不匹配"),
+            PairError::Rejected(why) => write!(f, "设备取消了配对（{why}）"),
+            PairError::Protocol(why) => write!(f, "配对消息异常：{why}"),
+            PairError::Io(e) => write!(f, "配对连接中断：{e}"),
         }
     }
 }
@@ -101,7 +101,7 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
         self.sequence += 1;
         let body = serde_json::to_vec(&envelope).map_err(|e| proto(e.to_string()))?;
         if body.len() > u16::MAX as usize {
-            return Err(proto("frame too large"));
+            return Err(proto("配对数据帧过大"));
         }
         let mut frame = b"RPPairing".to_vec();
         frame.extend_from_slice(&(body.len() as u16).to_be_bytes());
@@ -115,29 +115,29 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
         let mut magic = [0u8; 9];
         self.stream.read_exact(&mut magic).await?;
         if &magic != b"RPPairing" {
-            return Err(proto("not an RPPairing frame"));
+            return Err(proto("数据不是有效的 RPPairing 配对帧"));
         }
         let mut len = [0u8; 2];
         self.stream.read_exact(&mut len).await?;
         let mut body = vec![0u8; u16::from_be_bytes(len) as usize];
         self.stream.read_exact(&mut body).await?;
-        let envelope: Json = serde_json::from_slice(&body).map_err(|_| proto("frame is not JSON"))?;
+        let envelope: Json = serde_json::from_slice(&body).map_err(|_| proto("配对数据帧不是 JSON"))?;
         envelope
             .pointer("/message/plain/_0")
             .cloned()
-            .ok_or_else(|| proto("frame without message.plain._0"))
+            .ok_or_else(|| proto("配对数据帧缺少 message.plain._0"))
     }
 
     async fn handshake(&mut self) -> Result<(), PairError> {
         let request = self.recv().await?;
         let handshake = request
             .pointer("/request/_0/handshake/_0")
-            .ok_or_else(|| proto("expected a handshake request"))?;
+            .ok_or_else(|| proto("未收到预期的握手请求"))?;
         (self.log)(format!("handshake: wire {} options {}",
             handshake.get("wireProtocolVersion").unwrap_or(&Json::Null),
             handshake.get("hostOptions").unwrap_or(&Json::Null)));
         if handshake.pointer("/hostOptions/attemptPairVerify") == Some(&Json::Bool(true)) {
-            return Err(proto("the device asked to pair-verify an existing pairing"));
+            return Err(proto("设备请求验证已有配对"));
         }
         let response = json!({
             "response": {
@@ -175,13 +175,13 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
         let message = self.recv().await?;
         if let Some(event) = message.pointer("/event/_0") {
             if let Some(data) = event.pointer("/pairingData/_0/data").and_then(Json::as_str) {
-                let raw = B64.decode(data).map_err(|_| proto("pairing data is not base64"))?;
+                let raw = B64.decode(data).map_err(|_| proto("配对数据不是有效的 Base64"))?;
                 let tlv = tlv8::decode(&raw).map_err(proto)?;
                 if let Some(code) = tlv.get(&tlv8::ERROR) {
-                    return Err(PairError::Rejected(format!("TLV error {:?}", code)));
+                    return Err(PairError::Rejected(format!("配对 TLV 错误：{:?}", code)));
                 }
                 if tlv.get(&tlv8::STATE).map(|s| s.as_slice()) != Some(&[state][..]) {
-                    return Err(proto(format!("expected pair-setup M{state}")));
+                    return Err(proto(format!("未收到预期的配对设置 M{state} 消息")));
                 }
                 (self.log)(format!("M{state} received"));
                 return Ok(tlv);
@@ -190,7 +190,7 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
                 return Err(PairError::Rejected(event.to_string()));
             }
         }
-        Err(proto(format!("expected pair-setup M{state}, got {message}")))
+        Err(proto(format!("预期收到配对设置 M{state}，实际收到 {message}")))
     }
 
     /// M2–M6, after M1 arrived.
@@ -202,8 +202,8 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
         self.send_tlv(&[(tlv8::STATE, &[2]), (tlv8::SALT, &salt), (tlv8::PUBLIC_KEY, &server.public())]).await?;
 
         let m3 = self.recv_tlv(3).await?;
-        let a = m3.get(&tlv8::PUBLIC_KEY).ok_or_else(|| proto("M3 without a public key"))?;
-        let proof = m3.get(&tlv8::PROOF).ok_or_else(|| proto("M3 without a proof"))?;
+        let a = m3.get(&tlv8::PUBLIC_KEY).ok_or_else(|| proto("配对 M3 消息缺少公钥"))?;
+        let proof = m3.get(&tlv8::PROOF).ok_or_else(|| proto("配对 M3 消息缺少身份证明"))?;
         let session = server.process(a).map_err(proto)?;
         if !srp::same(proof, &session.client_proof) {
             self.send_tlv(&[(tlv8::STATE, &[4]), (tlv8::ERROR, &[2])]).await?;
@@ -212,12 +212,12 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
         self.send_tlv(&[(tlv8::STATE, &[4]), (tlv8::PROOF, &session.server_proof)]).await?;
 
         let key = hkdf_sha512(&session.key, b"Pair-Setup-Encrypt-Salt", b"Pair-Setup-Encrypt-Info");
-        let cipher = ChaCha20Poly1305::new_from_slice(&key).map_err(|_| proto("bad key"))?;
+        let cipher = ChaCha20Poly1305::new_from_slice(&key).map_err(|_| proto("配对密钥无效"))?;
         let m5 = self.recv_tlv(5).await?;
-        let sealed = m5.get(&tlv8::ENCRYPTED_DATA).ok_or_else(|| proto("M5 without encrypted data"))?;
+        let sealed = m5.get(&tlv8::ENCRYPTED_DATA).ok_or_else(|| proto("配对 M5 消息缺少加密数据"))?;
         let plain = cipher
             .decrypt(Nonce::from_slice(b"\0\0\0\0PS-Msg05"), Payload { msg: sealed, aad: b"" })
-            .map_err(|_| proto("cannot decrypt M5"))?;
+            .map_err(|_| proto("无法解密配对 M5 消息"))?;
         let device = tlv8::decode(&plain).map_err(proto)?;
         let info = device
             .get(&tlv8::INFO)
@@ -261,7 +261,7 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> PairableHost<'a, S> {
         ]);
         let sealed = cipher
             .encrypt(Nonce::from_slice(b"\0\0\0\0PS-Msg06"), Payload { msg: &m6_plain, aad: b"" })
-            .map_err(|_| proto("cannot encrypt M6"))?;
+            .map_err(|_| proto("无法加密配对 M6 消息"))?;
         self.send_tlv(&[(tlv8::ENCRYPTED_DATA, &sealed), (tlv8::STATE, &[6])]).await?;
         (self.log)("M6 sent: paired".into());
         Ok(peer)

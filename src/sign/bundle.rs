@@ -141,7 +141,7 @@ impl Seek for Source {
             SeekFrom::End(d) => self.len.checked_add_signed(d),
             SeekFrom::Current(d) => self.pos.checked_add_signed(d),
         };
-        self.pos = pos.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the start"))?;
+        self.pos = pos.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "读取位置超出文件起始范围"))?;
         Ok(self.pos)
     }
 }
@@ -218,7 +218,7 @@ fn open(path: &std::path::Path) -> Result<BufReader<std::fs::File>, String> {
 
 /// The file names inside an IPA (its zip directory only).
 pub fn names(path: &std::path::Path) -> Result<Vec<String>, String> {
-    let zip = zip::ZipArchive::new(open(path)?).map_err(|_| "This file is not an IPA.".to_string())?;
+    let zip = zip::ZipArchive::new(open(path)?).map_err(|_| "此文件不是 IPA 安装包。".to_string())?;
     Ok(zip.file_names().map(str::to_string).collect())
 }
 
@@ -237,19 +237,19 @@ pub fn extension_counts<'a>(names: impl IntoIterator<Item = &'a str>) -> (usize,
 }
 
 pub fn peek(path: &std::path::Path) -> Result<Peek, String> {
-    let mut zip = zip::ZipArchive::new(open(path)?).map_err(|_| "This file is not an IPA.".to_string())?;
+    let mut zip = zip::ZipArchive::new(open(path)?).map_err(|_| "此文件不是 IPA 安装包。".to_string())?;
     let (extensions, removable) = extension_counts(zip.file_names());
     let name = (0..zip.len()).filter_map(|i| zip.name_for_index(i).map(str::to_string))
         .find(|n| n.starts_with("Payload/") && n.ends_with(".app/Info.plist") && n.matches('/').count() == 2)
-        .ok_or("This IPA has no app in Payload/.")?;
+        .ok_or("此 IPA 的 Payload/ 中没有应用。")?;
     let mut data = Vec::new();
     zip.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut data).map_err(|e| e.to_string())?;
     let info = plist::from_bytes::<Value>(&data).ok().and_then(Value::into_dictionary)
-        .ok_or("The app's Info.plist cannot be read.")?;
+        .ok_or("无法读取应用的 Info.plist。")?;
     let text = |k: &str| info.get(k).and_then(Value::as_string).unwrap_or("").to_string();
     let id = text("CFBundleIdentifier");
     if id.is_empty() {
-        return Err("The app has no bundle identifier.".into());
+        return Err("应用缺少包标识。".into());
     }
     let name = [text("CFBundleDisplayName"), text("CFBundleName"), text("CFBundleExecutable")]
         .into_iter().find(|s| !s.is_empty()).unwrap_or_default();
@@ -262,10 +262,10 @@ pub fn peek(path: &std::path::Path) -> Result<Peek, String> {
 /// CFBundleIconFiles, CFBundleIconFile), else one called AppIcon… or Icon….
 /// Apps whose icon is only in Assets.car have none here.
 pub fn icon(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let mut zip = zip::ZipArchive::new(open(path)?).map_err(|_| "This file is not an IPA.".to_string())?;
+    let mut zip = zip::ZipArchive::new(open(path)?).map_err(|_| "此文件不是 IPA 安装包。".to_string())?;
     let info_name = zip.file_names()
         .find(|n| n.starts_with("Payload/") && n.ends_with(".app/Info.plist") && n.matches('/').count() == 2)
-        .ok_or("This IPA has no app in Payload/.")?.to_string();
+        .ok_or("此 IPA 的 Payload/ 中没有应用。")?.to_string();
     let dir = info_name.trim_end_matches("Info.plist").to_string();
     let mut data = Vec::new();
     zip.by_name(&info_name).map_err(|e| e.to_string())?.take(1 << 20).read_to_end(&mut data).map_err(|e| e.to_string())?;
@@ -296,7 +296,7 @@ pub fn icon(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let guessed = |n: &&(String, u64)| leaf(&n.0).starts_with("AppIcon") || leaf(&n.0).starts_with("Icon");
     let best = pngs.iter().filter(named).filter(|p| p.1 <= 2 << 20).max_by_key(|p| p.1)
         .or_else(|| pngs.iter().filter(guessed).filter(|p| p.1 <= 2 << 20).max_by_key(|p| p.1))
-        .ok_or("no icon file in the app")?;
+        .ok_or("应用中未找到图标文件")?;
     let mut bytes = Vec::new();
     zip.by_name(&best.0).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
@@ -313,7 +313,7 @@ impl Ipa {
     pub fn read(path: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<Ipa, String> {
         let mut files = BTreeMap::new();
         let mut order = Vec::new();
-        let source = zip::ZipArchive::new(Source::open(path)?).map_err(|e| format!("not an IPA (zip): {e}"))?;
+        let source = zip::ZipArchive::new(Source::open(path)?).map_err(|e| format!("文件不是有效的 IPA（ZIP）：{e}"))?;
         {
             let mut zip = source.clone();
             let mut entries = Vec::new();
@@ -324,7 +324,7 @@ impl Ipa {
                 }
                 let name = f.name().to_string();
                 if name.split('/').any(|p| p == "..") || name.starts_with('/') {
-                    return Err(format!("unsafe path in IPA: {name}"));
+                    return Err(format!("IPA 中包含无效路径：{name}"));
                 }
                 entries.push((i, f.compressed_size()));
                 order.push(name);
@@ -350,7 +350,7 @@ impl Ipa {
                         entry
                     }).collect())
                 }).collect();
-                handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("reading the IPA failed".into()))).collect()
+                handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("读取 IPA 失败".into()))).collect()
             });
             for part in parts {
                 for (name, entry) in part? {
@@ -398,14 +398,14 @@ impl Ipa {
             });
         }
         if !out.iter().any(|b| b.kind == Kind::App && b.dir.starts_with("Payload/") && b.depth() == 1) {
-            return Err("no app found in Payload/".into());
+            return Err("Payload/ 中未找到应用".into());
         }
         Ok(out)
     }
 
     pub fn main_app(&self) -> Result<Bundle, String> {
         self.bundles()?.into_iter().find(|b| b.kind == Kind::App && b.depth() == 1)
-            .ok_or_else(|| "no app found in Payload/".into())
+            .ok_or_else(|| "Payload/ 中未找到应用".into())
     }
 
     /// Removes app extensions (PlugIns/ and Extensions/) of the main app.
@@ -576,7 +576,7 @@ fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Result<R, String> +
             }
         })).collect();
         handles.into_iter()
-            .flat_map(|h| h.join().unwrap_or_else(|_| vec![(usize::MAX, Err("a signing thread failed".into()))]))
+            .flat_map(|h| h.join().unwrap_or_else(|_| vec![(usize::MAX, Err("签名任务失败".into()))]))
             .collect()
     });
     results.sort_by_key(|(i, _)| *i);
@@ -636,7 +636,7 @@ pub fn replace_icon(ipa: &mut Ipa, app: &Bundle, picture: &[u8]) -> Result<(), S
     limits.max_image_height = Some(2048);
     let mut reader = image::ImageReader::new(Cursor::new(picture)).with_guessed_format().map_err(|e| e.to_string())?;
     reader.limits(limits);
-    let img = reader.decode().map_err(|e| format!("the icon cannot be read: {e}"))?;
+    let img = reader.decode().map_err(|e| format!("无法读取图标：{e}"))?;
     let side = img.width().min(img.height());
     let img = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
     for (name, px) in ICON_FILES {
@@ -648,7 +648,7 @@ pub fn replace_icon(ipa: &mut Ipa, app: &Bundle, picture: &[u8]) -> Result<(), S
     let names = |list: &[&str]| Value::Array(list.iter().map(|n| Value::String(n.to_string())).collect());
     let mut info = ipa.files.get(&format!("{}/Info.plist", app.dir))
         .and_then(|e| plist::from_bytes::<Value>(&e.data).ok()).and_then(Value::into_dictionary)
-        .ok_or("the app's Info.plist cannot be read")?;
+        .ok_or("无法读取应用的 Info.plist")?;
     for (key, files) in [("CFBundleIcons", names(&["BariStoreIcon60x60"])),
                          ("CFBundleIcons~ipad", names(&["BariStoreIcon60x60", "BariStoreIcon76x76", "BariStoreIcon83.5x83.5"]))] {
         let mut icons = info.get(key).and_then(Value::as_dictionary).cloned().unwrap_or_default();
@@ -665,10 +665,10 @@ pub fn replace_icon(ipa: &mut Ipa, app: &Bundle, picture: &[u8]) -> Result<(), S
 
 /// The plist inside a .mobileprovision (CMS-wrapped).
 pub fn profile_plist(profile: &[u8]) -> Result<Dictionary, String> {
-    let start = profile.windows(5).position(|w| w == b"<?xml").ok_or("profile has no plist")?;
-    let end = profile.windows(8).rposition(|w| w == b"</plist>").ok_or("profile has no plist end")? + 8;
+    let start = profile.windows(5).position(|w| w == b"<?xml").ok_or("描述文件不含 plist 数据")?;
+    let end = profile.windows(8).rposition(|w| w == b"</plist>").ok_or("描述文件的 plist 数据不完整")? + 8;
     plist::from_bytes::<Value>(&profile[start..end]).map_err(|e| e.to_string())?
-        .into_dictionary().ok_or_else(|| "profile plist is not a dictionary".into())
+        .into_dictionary().ok_or_else(|| "描述文件的 plist 不是字典".into())
 }
 
 /// Signs every bundle in `ipa` according to `plan`, then self-checks.
@@ -709,7 +709,7 @@ pub fn sign(ipa: &mut Ipa, plan: &Plan, progress: &mut dyn FnMut(usize, usize)) 
         }
     }
     if let Some(b) = bundles.iter().find(|b| b.kind != Kind::Framework && !plan.bundles.contains_key(&b.dir)) {
-        return Err(format!("no profile was prepared for {} ({})", b.name, b.id));
+        return Err(format!("未为 {}（{}）准备描述文件", b.name, b.id));
     }
     let dirs: Vec<String> = bundles.iter().map(|b| b.dir.clone()).collect();
     let mut depths: Vec<usize> = bundles.iter().map(Bundle::depth).collect();
@@ -783,19 +783,19 @@ pub fn verify(ipa: &Ipa) -> Result<(), String> {
     for b in ipa.bundles()? {
         let main = format!("{}/{}", b.dir, b.executable);
         let data = &ipa.files[&main].data;
-        let slice = thin_arm64(data).ok_or_else(|| format!("{main}: no arm64 slice"))?;
-        let cd = code_directory_of(slice).ok_or_else(|| format!("{main}: no CodeDirectory"))?;
+        let slice = thin_arm64(data).ok_or_else(|| format!("{main}：缺少 arm64 架构"))?;
+        let cd = code_directory_of(slice).ok_or_else(|| format!("{main}：缺少 CodeDirectory 签名数据"))?;
         let be = |o: usize| u32::from_be_bytes(cd[o..o + 4].try_into().unwrap()) as usize;
         let (hash_off, special) = (be(16), be(24));
         let slot = |n: usize| (n <= special).then(|| &cd[hash_off - n * 32..hash_off - n * 32 + 32]);
         if let (Some(want), Some(info)) = (slot(1), ipa.files.get(&format!("{}/Info.plist", b.dir))) {
             if Sha256::digest(&info.data).as_slice() != want {
-                return Err(format!("{main}: Info.plist slot mismatch"));
+                return Err(format!("{main}：Info.plist 签名校验不匹配"));
             }
         }
         if let (Some(want), Some(res)) = (slot(3), ipa.files.get(&format!("{}/_CodeSignature/CodeResources", b.dir))) {
             if Sha256::digest(&res.data).as_slice() != want {
-                return Err(format!("{main}: CodeResources slot mismatch"));
+                return Err(format!("{main}：CodeResources 签名校验不匹配"));
             }
         }
     }

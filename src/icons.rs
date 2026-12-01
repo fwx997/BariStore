@@ -208,7 +208,7 @@ pub fn save_custom_icon(bytes: &[u8]) -> Result<String, String> {
     limits.max_alloc = Some(40 << 20);
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     reader.limits(limits);
-    reader.decode().map_err(|_| "That picture cannot be read: choose a PNG or JPEG.".to_string())?;
+    reader.decode().map_err(|_| "无法读取此图片，请选择 PNG 或 JPEG。".to_string())?;
     let name = format!("{}.png", hex::encode(rand::random::<[u8; 12]>()));
     std::fs::create_dir_all(custom_dir()).map_err(|e| e.to_string())?;
     std::fs::write(custom_dir().join(&name), bytes).map_err(|e| e.to_string())?;
@@ -220,16 +220,16 @@ pub fn save_custom_icon(bytes: &[u8]) -> Result<String, String> {
 async fn original(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     if let Some(name) = url.strip_prefix("ipa:") {
         if name.contains('/') || !name.ends_with(".ipa") {
-            return Err("not an IPA BariStore keeps".into());
+            return Err("此 IPA 不在 BariStore 保存的文件中".into());
         }
         let ipa = state::path("ipas").join(name);
         return tokio::task::spawn_blocking(move || crate::sign::bundle::icon(&ipa)).await.map_err(|e| e.to_string())?;
     }
     if let Some(name) = url.strip_prefix("custom:") {
-        return custom_icon(name).ok_or_else(|| "no such icon".into());
+        return custom_icon(name).ok_or_else(|| "找不到此图标".into());
     }
     if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("not a web address".into());
+        return Err("不是有效的网址".into());
     }
     let resp = crate::store::get(http, url, "image/*").await?.error_for_status().map_err(|e| e.to_string())?;
     Ok(resp.bytes().await.map_err(|e| crate::store::chain(&e))?.to_vec())
@@ -240,7 +240,7 @@ async fn original(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> 
 /// (SVG, WebP); a screenshot is not, it would be too big.
 pub async fn get(http: &reqwest::Client, url: &str, size: u32) -> Result<Vec<u8>, String> {
     if !SIZES.contains(&size) {
-        return Err("no such size".into());
+        return Err("不支持此图片尺寸".into());
     }
     if let Some(bytes) = cached(url, size) {
         return Ok(bytes);
@@ -261,7 +261,7 @@ pub async fn get(http: &reqwest::Client, url: &str, size: u32) -> Result<Vec<u8>
 async fn make(http: &reqwest::Client, url: &str, size: u32, file: &Path) -> Result<Vec<u8>, String> {
     let bytes = original(http, url).await?;
     if bytes.len() > MAX_BYTES || kind(&bytes) == "application/octet-stream" {
-        return Err("not an image".into());
+        return Err("不是有效的图片".into());
     }
     let shrunk = {
         let _turn = if size == ICON { &ICON_TURN } else { &SHOT_TURN }.acquire().await.map_err(|e| e.to_string())?;
@@ -272,7 +272,7 @@ async fn make(http: &reqwest::Client, url: &str, size: u32, file: &Path) -> Resu
         Shrunk::Smaller(small) => small,
         Shrunk::Fits => bytes,
         Shrunk::Unreadable if size == ICON => bytes,
-        Shrunk::Unreadable => return Err("the screenshot is too big or not readable".into()),
+        Shrunk::Unreadable => return Err("截图过大或无法读取".into()),
     };
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);

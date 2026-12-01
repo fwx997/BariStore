@@ -38,7 +38,7 @@ pub enum VerifyError {
 impl std::fmt::Display for VerifyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            VerifyError::NotPaired => write!(f, "this device no longer accepts BariStore's pairing; pair again"),
+            VerifyError::NotPaired => write!(f, "设备已不接受 BariStore 的配对记录，请重新配对"),
             VerifyError::Other(s) => write!(f, "{s}"),
         }
     }
@@ -67,7 +67,7 @@ impl Control {
         let mut head = [0u8; 11];
         self.stream.read_exact(&mut head).await.map_err(other)?;
         if &head[..9] != b"RPPairing" {
-            return Err(other("the device did not answer with RPPairing framing"));
+            return Err(other("设备未返回有效的 RPPairing 配对响应"));
         }
         let mut body = vec![0u8; u16::from_be_bytes([head[9], head[10]]) as usize];
         self.stream.read_exact(&mut body).await.map_err(other)?;
@@ -84,15 +84,15 @@ impl Control {
         let data = reply
             .pointer("/message/plain/_0/event/_0/pairingData/_0/data")
             .and_then(Json::as_str)
-            .ok_or_else(|| other(format!("no pair-verify data in {reply}")))?;
+            .ok_or_else(|| other(format!("响应中缺少配对验证数据：{reply}")))?;
         tlv8::decode(&B64.decode(data).map_err(other)?).map_err(other)
     }
 
     pub async fn open(host: &str, port: u16, record: &PairingRecord) -> Result<Control, VerifyError> {
         let stream = tokio::time::timeout(std::time::Duration::from_secs(8), TcpStream::connect((host, port)))
             .await
-            .map_err(|_| other(format!("{host}:{port} did not answer (is LocalDevVPN connected?)")))?
-            .map_err(|e| other(format!("{host}:{port}: {e} (is LocalDevVPN connected?)")))?;
+            .map_err(|_| other(format!("{host}:{port} 未响应，请检查 LocalDevVPN 是否连接")))?
+            .map_err(|e| other(format!("{host}:{port} 连接失败：{e}，请检查 LocalDevVPN 是否连接")))?;
         let _ = stream.set_nodelay(true);
         let mut c = Control {
             stream, sequence: 0, encrypted_sequence: 0, client: None, server: None,
@@ -117,7 +117,7 @@ impl Control {
         }
         let device: [u8; 32] = m2.get(&tlv8::PUBLIC_KEY)
             .and_then(|k| k.as_slice().try_into().ok())
-            .ok_or_else(|| other("pair-verify M2 without a 32-byte key"))?;
+            .ok_or_else(|| other("配对验证 M2 响应缺少 32 字节密钥"))?;
         let shared = secret.diffie_hellman(&PublicKey::from(device));
         self.psk = shared.as_bytes().to_vec();
 
@@ -133,7 +133,7 @@ impl Control {
         let inner = tlv8::encode(&[(tlv8::IDENTIFIER, identifier), (tlv8::SIGNATURE, &signature)]);
         let sealed = cipher
             .encrypt(Nonce::from_slice(b"\0\0\0\0PV-Msg03"), Payload { msg: &inner, aad: b"" })
-            .map_err(|_| other("pair-verify encryption"))?;
+            .map_err(|_| other("配对验证加密失败"))?;
         self.pairing_data(&tlv8::encode(&[(tlv8::STATE, &[3]), (tlv8::ENCRYPTED_DATA, &sealed)]), false).await?;
         let m4 = self.recv_pairing_data().await?;
         if m4.contains_key(&tlv8::ERROR) {
@@ -154,20 +154,20 @@ impl Control {
         let mut nonce = [0u8; 12];
         nonce[..8].copy_from_slice(&self.encrypted_sequence.to_le_bytes());
         let plain = serde_json::to_vec(&request).map_err(other)?;
-        let sealed = self.client.as_ref().ok_or_else(|| other("not verified"))?
+        let sealed = self.client.as_ref().ok_or_else(|| other("配对尚未验证"))?
             .encrypt(Nonce::from_slice(&nonce), Payload { msg: &plain, aad: b"" })
-            .map_err(|_| other("encryption failed"))?;
+            .map_err(|_| other("加密失败"))?;
         self.send_raw(json!({"streamEncrypted": {"_0": B64.encode(sealed)}})).await?;
         let reply = self.recv().await?;
         let data = reply.pointer("/message/streamEncrypted/_0").and_then(Json::as_str)
-            .ok_or_else(|| other(format!("no encrypted reply: {reply}")))?;
+            .ok_or_else(|| other(format!("响应中缺少加密数据：{reply}")))?;
         let opened = self.server.as_ref().unwrap()
             .decrypt(Nonce::from_slice(&nonce), Payload { msg: &B64.decode(data).map_err(other)?, aad: b"" })
-            .map_err(|_| other("cannot decrypt the device's reply"))?;
+            .map_err(|_| other("无法解密设备响应"))?;
         self.encrypted_sequence += 1;
         let value: Json = serde_json::from_slice(&opened).map_err(other)?;
         value.pointer("/response/_1").cloned()
-            .ok_or_else(|| other(format!("the device refused the request: {value}")))
+            .ok_or_else(|| other(format!("设备拒绝了请求：{value}")))
     }
 
     pub async fn create_tcp_listener(&mut self) -> Result<u16, VerifyError> {
@@ -176,6 +176,6 @@ impl Control {
         reply.pointer("/createListener/port")
             .and_then(|p| p.as_u64().or_else(|| p.as_str().and_then(|s| s.parse().ok())))
             .and_then(|p| u16::try_from(p).ok())
-            .ok_or_else(|| other(format!("no tunnel port in {reply}")))
+            .ok_or_else(|| other(format!("响应中缺少隧道端口：{reply}")))
     }
 }

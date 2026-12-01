@@ -32,7 +32,7 @@ pub async fn serve(app: App, port: u16, token: &str) -> Result<(), String> {
                 logf!("web: port {port}: {e}; retrying");
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
-            Err(e) => return Err(format!("cannot serve the page on port {port}: {e}")),
+            Err(e) => return Err(format!("无法在端口 {port} 提供页面：{e}")),
         }
     };
     let prefix = format!("/{token}");
@@ -47,7 +47,7 @@ pub async fn serve(app: App, port: u16, token: &str) -> Result<(), String> {
                 // The self-check found the address dead: rebuild at once.
                 _ = rebind.notified() => {
                     errors = 4;
-                    Err(std::io::Error::other("the page's address does not answer"))
+                    Err(std::io::Error::other("本地页面地址未响应"))
                 }
             };
             let (stream, _) = match accepted {
@@ -201,7 +201,7 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
         }
         let reply = match tokio::task::block_in_place(|| crate::icons::save_custom_icon(&body)) {
             Ok(name) => json!({"ok": true, "icon": name, "url": crate::icons::custom_icon_url(&name)}),
-            Err(e) => json!({"ok": false, "message": e}),
+            Err(e) => json!({"ok": false, "message": format!("无法保存图标：{e}")}),
         };
         return respond(&mut stream, "200 OK", "application/json", reply.to_string().as_bytes()).await;
     }
@@ -268,15 +268,15 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
 async fn upload(stream: &mut TcpStream, first: &[u8], length: usize) -> Json {
     use std::io::Write;
     const PIECE: usize = 4 << 20;
-    let fail = |m: &str| json!({"ok": false, "message": m});
+    let fail = |m: &str| json!({"ok": false, "message": format!("上传失败：{m}")});
     if length == 0 {
-        return fail("The file is empty.");
+        return fail("文件为空。");
     }
     let started = std::time::Instant::now();
     let dir = crate::state::path("ipas");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(format!("added-{}.ipa", hex::encode(rand::random::<[u8; 6]>())));
-    let Ok(mut file) = std::fs::File::create(&path) else { return fail("Cannot save the file.") };
+    let Ok(mut file) = std::fs::File::create(&path) else { return fail("无法保存文件。") };
     let mut piece = vec![0u8; PIECE];
     let mut filled = first.len().min(length);
     piece[..filled].copy_from_slice(&first[..filled]);
@@ -304,11 +304,11 @@ async fn upload(stream: &mut TcpStream, first: &[u8], length: usize) -> Json {
     drop(file);
     if !saved {
         let _ = std::fs::remove_file(&path);
-        return fail("Cannot save the file (is the device full?).");
+        return fail("无法保存文件，请检查设备剩余空间。");
     }
     if received < length {
         let _ = std::fs::remove_file(&path);
-        return fail("The upload stopped before the end.");
+        return fail("上传尚未完成就已中断。");
     }
     let secs = started.elapsed().as_secs_f64();
     match tokio::task::block_in_place(|| crate::sign::bundle::peek(&path)) {
@@ -509,7 +509,7 @@ fn s(v: &Json, k: &str) -> String {
 async fn action(app: &App, r: &Json) -> Json {
     let name = s(r, "action");
     let ok = |msg: &str| json!({"ok": true, "message": msg});
-    let fail = |msg: String| json!({"ok": false, "message": msg});
+    let fail = |msg: String| json!({"ok": false, "message": format!("操作失败：{msg}")});
     if crate::recovery::active() {
         match name.as_str() {
             "answer" => {}
@@ -538,15 +538,15 @@ async fn action(app: &App, r: &Json) -> Json {
         "pair" => {
             // A failed run with silent speech is retried with Minis's player.
             let player = r.get("player").and_then(Json::as_bool).unwrap_or(false);
-            app.spawn("Pairing", Some(json!({"action": "pair", "player": true})), move |a| async move { a.pair(player).await });
+            app.spawn("配对", Some(json!({"action": "pair", "player": true})), move |a| async move { a.pair(player).await });
             ok("started")
         }
         "login" => {
             let (email, password) = (s(r, "email"), s(r, "password"));
             if email.is_empty() || password.is_empty() {
-                return fail("Enter your Apple ID email and password".into());
+                return fail("请输入 Apple ID 邮箱和密码".into());
             }
-            app.spawn("Signing in", None, move |a| async move { a.login(email, password).await });
+            app.spawn("正在登录", None, move |a| async move { a.login(email, password).await });
             ok("started")
         }
         "sign_out" => { app.sign_out().await; ok("signed out") }
@@ -566,7 +566,7 @@ async fn action(app: &App, r: &Json) -> Json {
             let reuse = match reuse(app, r) { Ok(reuse) => reuse, Err(e) => return fail(e) };
             let opts = options(r);
             let title = s(r, "name");
-            app.spawn_kept(&format!("Installing {title}"), Some(r.clone()),
+            app.spawn_kept(&format!("正在安装 {title}"), Some(r.clone()),
                            move |a| async move { a.install_version(&key, version, opts, reuse).await });
             ok("started")
         }
@@ -574,20 +574,20 @@ async fn action(app: &App, r: &Json) -> Json {
             let path = s(r, "path");
             let reuse = match reuse(app, r) { Ok(reuse) => reuse, Err(e) => return fail(e) };
             let opts = options(r);
-            app.spawn_kept(&format!("Installing {}", s(r, "name")), Some(r.clone()),
+            app.spawn_kept(&format!("正在安装 {}", s(r, "name")), Some(r.clone()),
                            move |a| async move { a.install_local(&path, opts, reuse).await });
             ok("started")
         }
         "lc_install" => {
             let key = s(r, "key");
             let version = r.get("version").and_then(Json::as_u64).unwrap_or(0) as usize;
-            app.spawn(&format!("{} to LiveContainer", s(r, "name")), Some(r.clone()),
+            app.spawn(&format!("将 {} 安装到 LiveContainer", s(r, "name")), Some(r.clone()),
                       move |a| async move { a.lc_install(&key, version).await });
             ok("started")
         }
         "lc_install_local" => {
             let path = s(r, "path");
-            app.spawn_kept(&format!("{} to LiveContainer", s(r, "name")), Some(r.clone()),
+            app.spawn_kept(&format!("将 {} 安装到 LiveContainer", s(r, "name")), Some(r.clone()),
                            move |a| async move { a.lc_install_local(&path).await });
             ok("started")
         }
@@ -597,18 +597,17 @@ async fn action(app: &App, r: &Json) -> Json {
             let icon = r.get("icon").and_then(Json::as_str);
             match app.set_app_options(&id, memory, icon) {
                 Ok(true) => {
-                    app.spawn_kept(&format!("Signing {name} again"), Some(json!({"action": "sign_again", "bundle_id": id,
+                    app.spawn_kept(&format!("正在重新签名 {name}"), Some(json!({"action": "sign_again", "bundle_id": id,
                         "name": name})), move |a| async move { a.sign_again(&id).await });
                     ok("started")
                 }
-                Ok(false) => ok(&format!("Saved: {name} gets it with its next update. BariStore no longer has its IPA \
-                                          and downloads nothing for this.")),
+                Ok(false) => ok(&format!("设置已保存，将在 {name} 下次更新时应用。BariStore 已没有其 IPA，本次不会下载文件。")),
                 Err(e) => fail(e),
             }
         }
         "sign_again" => {
             let id = s(r, "bundle_id");
-            app.spawn_kept(&format!("Signing {} again", s(r, "name")), Some(r.clone()),
+            app.spawn_kept(&format!("正在重新签名 {}", s(r, "name")), Some(r.clone()),
                            move |a| async move { a.sign_again(&id).await });
             ok("started")
         }
@@ -620,18 +619,18 @@ async fn action(app: &App, r: &Json) -> Json {
         }
         "refresh" => {
             let id = s(r, "bundle_id");
-            app.spawn_kept(&format!("Refreshing {}", s(r, "name")), Some(r.clone()), move |a| async move { a.refresh_app(&id).await });
+            app.spawn_kept(&format!("正在续签 {}", s(r, "name")), Some(r.clone()), move |a| async move { a.refresh_app(&id).await });
             ok("started")
         }
-        "refresh_all" => { app.spawn_kept("Refreshing all apps", Some(r.clone()), |a| async move { a.refresh_all().await }); ok("started") }
+        "refresh_all" => { app.spawn_kept("正在续签所有应用", Some(r.clone()), |a| async move { a.refresh_all().await }); ok("started") }
         "delete" => {
             let id = s(r, "bundle_id");
-            app.spawn(&format!("Deleting {}", s(r, "name")), Some(r.clone()), move |a| async move { a.delete_app(&id).await });
+            app.spawn(&format!("正在删除 {}", s(r, "name")), Some(r.clone()), move |a| async move { a.delete_app(&id).await });
             ok("started")
         }
         "jit" => {
             let id = s(r, "bundle_id");
-            app.spawn_kept(&format!("JIT for {}", s(r, "name")), Some(r.clone()), move |a| async move { a.enable_jit(&id).await });
+            app.spawn_kept(&format!("为 {} 开启 JIT", s(r, "name")), Some(r.clone()), move |a| async move { a.enable_jit(&id).await });
             ok("started")
         }
         "app_ids" => match app.load_app_ids().await { Ok(()) => ok(""), Err(e) => fail(e) },
@@ -647,39 +646,38 @@ async fn action(app: &App, r: &Json) -> Json {
         "anisette_remove" => { app.remove_anisette(&s(r, "url")); ok("removed") }
         "update_app" => {
             let id = s(r, "bundle_id");
-            app.spawn_kept(&format!("Updating {}", s(r, "name")), Some(r.clone()), move |a| async move { a.update_app(&id).await });
+            app.spawn_kept(&format!("正在更新 {}", s(r, "name")), Some(r.clone()), move |a| async move { a.update_app(&id).await });
             ok("started")
         }
-        "update_all" => { app.spawn_kept("Updating apps", Some(r.clone()), |a| async move { a.update_all().await }); ok("started") }
-        "update" => { app.spawn_kept("Updating BariStore", Some(r.clone()), |a| async move { a.update().await }); ok("started") }
+        "update_all" => { app.spawn_kept("正在更新应用", Some(r.clone()), |a| async move { a.update_all().await }); ok("started") }
+        "update" => { app.spawn_kept("正在更新 BariStore", Some(r.clone()), |a| async move { a.update().await }); ok("started") }
         "place_pairing" => {
             let id = s(r, "bundle_id");
-            app.spawn("Pairing file", Some(r.clone()), move |a| async move { a.place_pairing(&id).await });
+            app.spawn("配对文件", Some(r.clone()), move |a| async move { a.place_pairing(&id).await });
             ok("started")
         }
         "export_pairing" => match app.export_pairing() { Ok(file) => json!({"ok": true, "file": file}), Err(e) => fail(e) },
         "certificates" => match app.certificates().await { Ok(list) => json!({"ok": true, "list": list}), Err(e) => fail(e) },
         "revoke_certificate" => {
             let serial = s(r, "serial");
-            app.spawn("Revoking a certificate", Some(r.clone()), move |a| async move { a.revoke_certificate(&serial).await });
+            app.spawn("正在吊销证书", Some(r.clone()), move |a| async move { a.revoke_certificate(&serial).await });
             ok("started")
         }
         "export_certificate" => {
-            app.spawn("Exporting the certificate", Some(r.clone()), |a| async move {
+            app.spawn("正在导出证书", Some(r.clone()), |a| async move {
                 let file = a.export_certificate().await?;
-                a.offer_next(json!({"label": "Share the file", "share": file}));
-                Ok("BariStore-Certificate.p12 is ready. BariStore on your other device (Certificates › Import) and \
-                    other apps that import it ask for this password:".into())
+                a.offer_next(json!({"label": "共享文件", "share": file}));
+                Ok("BariStore-Certificate.p12 已准备好。在另一台设备的 BariStore 中选择“证书 > 导入”，或使用其他应用导入时，请输入此密码：".into())
             });
             ok("started")
         }
         "import_certificate" => {
             let (p12, password) = (s(r, "base64"), s(r, "password"));
-            app.spawn("Importing a certificate", None, move |a| async move { a.import_certificate(&p12, &password).await });
+            app.spawn("正在导入证书", None, move |a| async move { a.import_certificate(&p12, &password).await });
             ok("started")
         }
         "lc_certificate" => {
-            app.spawn("Certificate for LiveContainer", Some(r.clone()), |a| async move { a.lc_certificate().await });
+            app.spawn("LiveContainer 证书", Some(r.clone()), |a| async move { a.lc_certificate().await });
             ok("started")
         }
         "settings" => { crate::state::save_settings(r.get("settings").unwrap_or(&Json::Null)); ok("saved") }
@@ -693,6 +691,6 @@ async fn action(app: &App, r: &Json) -> Json {
             });
             ok("bye")
         }
-        _ => fail(format!("unknown action {name}")),
+        _ => fail(format!("无法识别的操作：{name}")),
     }
 }

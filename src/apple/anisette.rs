@@ -164,9 +164,9 @@ impl Anisette {
             .timeout(Duration::from_secs(30))
             .send().await.map_err(|e| format!("{server}: {e}"))?
             .error_for_status().map_err(|e| format!("{server}: {e}"))?
-            .json().await.map_err(|e| format!("{server}: bad client_info: {e}"))?;
+            .json().await.map_err(|e| format!("{server} 的客户端身份信息无效：{e}"))?;
         if android_adi(&advertised) || advertised.client_info.trim().is_empty() {
-            return Err(format!("{server} runs Apple's Android ADI library, which Apple refuses (-80046)"));
+            return Err(format!("{server} 使用 Apple 已拒绝的 Android ADI 库（-80046）"));
         }
         Ok(advertised)
     }
@@ -253,11 +253,11 @@ impl Anisette {
                         self.forget();
                         continue;
                     }
-                    return Err(format!("anisette server refused: {message}"));
+                    return Err(format!("Anisette 服务器拒绝请求：{message}"));
                 }
             }
         }
-        Err("anisette provisioning kept failing".into())
+        Err("Anisette 初始化持续失败".into())
     }
 
     /// POST /v3/get_headers; a 5xx is asked again twice (servers have
@@ -285,15 +285,15 @@ impl Anisette {
         // https -> wss; a custom server on the local network may be http -> ws.
         let ws_url = format!("ws{}/v3/provisioning_session", self.server.trim_start_matches("http"));
         let (mut ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(&ws_url)).await
-            .map_err(|_| "anisette provisioning socket timed out".to_string())?
-            .map_err(|e| format!("anisette provisioning socket: {e}"))?;
+            .map_err(|_| "Anisette 初始化连接超时".to_string())?
+            .map_err(|e| format!("Anisette 初始化连接失败：{e}"))?;
         let mut extra = reqwest::header::HeaderMap::new();
         extra.insert("X-Apple-I-MD-LU", self.local_user().parse().unwrap());
         extra.insert("X-Mme-Device-Id", self.device_id().parse().unwrap());
         loop {
             let msg = tokio::time::timeout(Duration::from_secs(30), ws.next()).await
-                .map_err(|_| "anisette provisioning timed out".to_string())?
-                .ok_or("anisette provisioning socket closed")?
+                .map_err(|_| "Anisette 初始化超时".to_string())?
+                .ok_or("Anisette 初始化连接已关闭")?
                 .map_err(|e| e.to_string())?;
             let Message::Text(text) = msg else { continue };
             let m: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -324,7 +324,7 @@ impl Anisette {
                     logf!("anisette: provisioned with {}", self.server);
                     return Ok(());
                 }
-                other => return Err(format!("anisette provisioning failed: {other} {}", field("message"))),
+                other => return Err(format!("Anisette 初始化失败：{other} {}", field("message"))),
             };
             ws.send(Message::Text(reply.to_string().into())).await.map_err(|e| e.to_string())?;
         }

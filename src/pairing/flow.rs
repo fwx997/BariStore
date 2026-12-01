@@ -44,7 +44,7 @@ pub fn new_code() -> String {
 /// `player`: keep Minis running with its player instead of silent speech.
 pub async fn run(events: mpsc::UnboundedSender<Event>, player: bool) -> Result<PairingRecord, String> {
     let identity = HostIdentity::load_or_create(&state::path("host.plist"))
-        .map_err(|e| format!("cannot save the host identity: {e}"))?;
+        .map_err(|e| format!("无法保存配对主机身份：{e}"))?;
     minis::withdraw_stale(host::SERVICE_TYPE).await;
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
@@ -60,7 +60,7 @@ pub async fn run(events: mpsc::UnboundedSender<Event>, player: bool) -> Result<P
     let advert = minis::advertise(host::SERVICE_TYPE, &identity.identifier, port,
                                   &host::txt_records(&identity, DISPLAY_NAME))
         .await
-        .map_err(|e| format!("Minis could not advertise the pairing host: {e}"))?;
+        .map_err(|e| format!("Minis 无法发布配对服务：{e}"))?;
     logf!("pair: advertising {} on guest port {port} ({})", advert.name, advert.state);
     logf!("pair: keeping Minis running with {}", keepalive.as_ref().map(|k| k.name()).unwrap_or("nothing"));
     let _ = events.send(Event::Waiting { keepalive: keepalive.as_ref().map(|k| k.name()) });
@@ -70,7 +70,7 @@ pub async fn run(events: mpsc::UnboundedSender<Event>, player: bool) -> Result<P
     let mut last_check = Instant::now();
     loop {
         let left = WAIT_FOR_DEVICE.checked_sub(started.elapsed())
-            .ok_or("Settings did not connect within 10 minutes")?;
+            .ok_or("系统设置在 10 分钟内未连接配对服务")?;
         let accepted = tokio::select! {
             accepted = listener.accept() => Some(accepted),
             _ = tokio::time::sleep(Duration::from_secs(3).min(left)) => None,
@@ -90,8 +90,8 @@ pub async fn run(events: mpsc::UnboundedSender<Event>, player: bool) -> Result<P
         let issue = move || async move {
             let code = new_code();
             let spaced = format!("{} {}", &code[..3], &code[3..]);
-            let notification = minis::notify(&format!("Pairing code {spaced}"),
-                                             &format!("Type {spaced} in Settings to pair with {DISPLAY_NAME}.")).await;
+            let notification = minis::notify(&format!("配对码 {spaced}"),
+                                             &format!("请在系统设置中输入 {spaced}，与 {DISPLAY_NAME} 配对。")).await;
             if let Err(e) = &notification {
                 logf!("pair: notification failed: {e}");
             }
@@ -103,10 +103,10 @@ pub async fn run(events: mpsc::UnboundedSender<Event>, player: bool) -> Result<P
             Ok(Ok(peer)) => {
                 let record = PairingRecord { host: identity.clone(), peer };
                 state::write_private(&record_path(), &record.to_xml())
-                    .map_err(|e| format!("paired, but the record could not be saved: {e}"))?;
+                    .map_err(|e| format!("配对成功，但无法保存配对记录：{e}"))?;
                 logf!("pair: paired with {} ({})", record.peer.name, record.peer.model);
                 let _ = events.send(Event::Paired { name: record.peer.name.clone() });
-                let _ = minis::notify("Paired", "Go back to Open Minis: BariStore continues.").await;
+                let _ = minis::notify("配对成功", "请返回 Open Minis，BariStore 将继续。").await;
                 drop(advert);
                 drop(keepalive);
                 return Ok(record);
@@ -119,7 +119,7 @@ pub async fn run(events: mpsc::UnboundedSender<Event>, player: bool) -> Result<P
             Err(_) => logf!("pair: try {attempt}: no code typed within 5 minutes"),
         }
         if attempt >= TRIES {
-            return Err("Pairing failed after three tries".into());
+            return Err("三次尝试后仍未完成配对".into());
         }
     }
 }

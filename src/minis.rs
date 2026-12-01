@@ -36,7 +36,7 @@ impl std::fmt::Display for MinisError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MinisError::Missing(tool) => write!(
-                f, "`{tool}` is missing: BariStore needs Open Minis 1.16 or newer (App Store)"),
+                f, "缺少 `{tool}`：BariStore 需要 Open Minis 1.16 或更新版本"),
             MinisError::Refused { code, message } => write!(f, "{message} ({code})"),
             MinisError::Failed(why) => write!(f, "{why}"),
         }
@@ -54,11 +54,11 @@ pub async fn call(tool: &str, args: &[&str]) -> Result<Value, MinisError> {
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => MinisError::Missing(tool.into()),
-            _ => MinisError::Failed(format!("cannot run {tool}: {e}")),
+            _ => MinisError::Failed(format!("无法运行 {tool}：{e}")),
         })?;
     let out = tokio::time::timeout(Duration::from_secs(80), child.wait_with_output())
         .await
-        .map_err(|_| MinisError::Failed(format!("{tool} did not answer in 80 s")))?
+        .map_err(|_| MinisError::Failed(format!("{tool} 在 80 秒内未响应")))?
         .map_err(|e| MinisError::Failed(format!("{tool}: {e}")))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let envelope: Value = text
@@ -66,7 +66,7 @@ pub async fn call(tool: &str, args: &[&str]) -> Result<Value, MinisError> {
         .rev()
         .find_map(|line| serde_json::from_str(line.trim()).ok())
         .ok_or_else(|| MinisError::Failed(format!(
-            "{tool} printed no JSON (stderr: {})", String::from_utf8_lossy(&out.stderr).trim())))?;
+            "{tool} 未返回 JSON（错误输出：{}）", String::from_utf8_lossy(&out.stderr).trim())))?;
     if envelope.get("ok").and_then(Value::as_bool) == Some(true) {
         Ok(envelope.get("data").cloned().unwrap_or(Value::Null))
     } else {
@@ -122,7 +122,7 @@ pub async fn advertise(service: &str, name: &str, port: u16, txt: &[(String, Str
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let advert = Advert { id: text("id"), name: text("name"), state: text("state") };
     if advert.id.is_empty() {
-        return Err(MinisError::Failed(format!("minis-bonjour answered without an id: {data}")));
+        return Err(MinisError::Failed(format!("minis-bonjour 响应缺少标识：{data}")));
     }
     if advert.state == "failed" {
         let why = text("failed_reason");
@@ -229,12 +229,12 @@ impl Player {
         let file = dir.join("silence.wav");
         if !file.is_file() {
             std::fs::write(&file, silent_wav(30 * 60))
-                .map_err(|e| MinisError::Failed(format!("cannot write {}: {e}", file.display())))?;
+                .map_err(|e| MinisError::Failed(format!("无法写入 {}：{e}", file.display())))?;
         }
         let data = call("apple-player", &["play", &file.to_string_lossy()]).await?;
         let session = data.get("session_id").and_then(Value::as_str).unwrap_or("").to_string();
         if session.is_empty() {
-            return Err(MinisError::Failed(format!("apple-player answered without a session: {data}")));
+            return Err(MinisError::Failed(format!("apple-player 响应缺少会话：{data}")));
         }
         Ok(Player { session })
     }

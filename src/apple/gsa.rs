@@ -55,15 +55,12 @@ impl std::fmt::Display for LoginError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LoginError::WrongPassword(why) => write!(f,
-                "Apple rejected the email or password ({why}). If you are sure they are right, Apple may be \
-                 limiting sign-ins: wait a while before trying again"),
+                "Apple 未接受邮箱或密码（{why}）。若确认输入正确，可能是登录次数受限，请稍后重试。"),
             LoginError::Stop(why) => write!(f, "{why}"),
-            LoginError::ServiceRefused(why) => write!(f, "Apple's sign-in server refused every client BariStore can claim to be ({why}). Try again later or update BariStore"),
-            LoginError::IdentityRefused(why) => write!(f, "Apple refused the sign-in identity ({why})"),
+            LoginError::ServiceRefused(why) => write!(f, "Apple 登录服务器拒绝了 BariStore 支持的所有客户端身份（{why}）。请稍后重试或更新 BariStore。"),
+            LoginError::IdentityRefused(why) => write!(f, "Apple 拒绝了登录身份（{why}）"),
             LoginError::NoCode(why) => write!(f,
-                "Apple asked for a code by text message but did not send one ({why}), whichever client BariStore \
-                 signed in as. Wait a while and try again, or sign in with this Apple ID on an iPhone, iPad or Mac \
-                 once: Apple then shows the code there"),
+                "Apple 要求短信验证码，但尝试所有支持的登录身份后仍未发送（{why}）。请稍后重试，或先在 iPhone、iPad、Mac 上登录一次此 Apple ID，让验证码显示在该设备上。"),
             LoginError::Cancelled => write!(f, "已取消登录"),
             LoginError::Other(why) => write!(f, "{why}"),
         }
@@ -107,9 +104,8 @@ fn check(response: &Dictionary) -> Result<(), LoginError> {
         -20101 | -20970 | -22406 => LoginError::WrongPassword(what),
         // -22410: an identity provisioned under another client info (iloader #1304).
         -80045 | -80046 | -23782 | -22410 => LoginError::IdentityRefused(what),
-        -20209 => LoginError::Stop(format!("Apple locked this Apple Account for security reasons ({what}); \
-                                             unlock it at iforgot.apple.com")),
-        _ => LoginError::Other(format!("Apple error {what}")),
+        -20209 => LoginError::Stop(format!("Apple 因安全原因锁定了此账号（{what}），请前往 iforgot.apple.com 解锁。")),
+        _ => LoginError::Other(format!("Apple 返回错误：{what}")),
     })
 }
 
@@ -133,21 +129,21 @@ impl GrandSlam {
     pub async fn connect(server: &str, advertised: &ClientInfo, claim: Claim) -> Result<GrandSlam, String> {
         let http = http_client();
         let anisette = Anisette::new(server, advertised, claim)
-            .ok_or_else(|| format!("{server} cannot sign in as {}", claim.name()))?;
+            .ok_or_else(|| format!("{server} 无法使用 {} 身份登录", claim.name()))?;
         let info = anisette.info.clone();
         let mut gs = GrandSlam { http, anisette: tokio::sync::Mutex::new(anisette), info, bag: Dictionary::new(),
                                  recent: std::sync::Mutex::new(None) };
         let text = gs.http.get(URL_BAG).headers(gs.base_headers(false)).send().await
             .map_err(|e| format!("gsa.apple.com: {e}"))?
             .text().await.map_err(|e| e.to_string())?;
-        let bag: Dictionary = plist::from_bytes(text.as_bytes()).map_err(|e| format!("URL bag: {e}"))?;
-        gs.bag = bag.get("urls").and_then(Value::as_dictionary).cloned().ok_or("URL bag without urls")?;
+        let bag: Dictionary = plist::from_bytes(text.as_bytes()).map_err(|e| format!("无法读取 Apple 服务地址：{e}"))?;
+        gs.bag = bag.get("urls").and_then(Value::as_dictionary).cloned().ok_or("Apple 服务地址响应缺少 urls")?;
         Ok(gs)
     }
 
     pub fn url(&self, key: &str) -> Result<String, String> {
         self.bag.get(key).and_then(Value::as_string).map(str::to_string)
-            .ok_or_else(|| format!("Apple's URL bag has no {key}"))
+            .ok_or_else(|| format!("Apple 服务地址中缺少 {key}"))
     }
 
     pub async fn plist_post(&self, url: &str, body: &Dictionary, extra: Option<reqwest::header::HeaderMap>)
@@ -161,7 +157,7 @@ impl GrandSlam {
         // A 429 is often momentary (iloader 2.3.4): ask again after 2 s and 5 s.
         let mut delays = [2u64, 5].into_iter();
         let resp = loop {
-            let resp = req.try_clone().ok_or("request cannot be repeated")?
+            let resp = req.try_clone().ok_or("无法重试此请求")?
                 .body(body.clone()).send().await.map_err(|e| e.to_string())?;
             match delays.next() {
                 Some(d) if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
@@ -182,10 +178,10 @@ impl GrandSlam {
                 logf!("gsa: HTTP {status} with a Status");
                 return Ok(r);
             }
-            return Err(format!("HTTP {status} from Apple: {}", text.chars().take(200).collect::<String>()));
+            return Err(format!("Apple 返回 HTTP {status}：{}", text.chars().take(200).collect::<String>()));
         }
         let d: Dictionary = plist::from_bytes(text.as_bytes())
-            .map_err(|_| format!("Apple answered with something that is not a plist: {}",
+            .map_err(|_| format!("Apple 返回的内容不是有效 plist：{}",
                                  text.chars().take(200).collect::<String>()))?;
         Ok(d.get("Response").and_then(Value::as_dictionary).cloned().unwrap_or(d))
     }
@@ -314,14 +310,14 @@ async fn srp_login(gs: &GrandSlam, email: &str, password: &str) -> Result<Stage,
     }
     check(&r1)?;
     let data = |d: &Dictionary, k: &str| d.get(k).and_then(Value::as_data).map(<[u8]>::to_vec)
-        .ok_or_else(|| other(format!("Apple's answer lacks {k}")));
+        .ok_or_else(|| other(format!("Apple 响应缺少 {k}")));
     let salt = data(&r1, "s")?;
     let b_pub = data(&r1, "B")?;
-    let iterations = r1.get("i").and_then(Value::as_signed_integer).ok_or_else(|| other("no iteration count"))?;
-    let c = r1.get("c").and_then(Value::as_string).ok_or_else(|| other("no c"))?.to_string();
+    let iterations = r1.get("i").and_then(Value::as_signed_integer).ok_or_else(|| other("Apple 响应缺少迭代次数"))?;
+    let c = r1.get("c").and_then(Value::as_string).ok_or_else(|| other("Apple 响应缺少 c 参数"))?.to_string();
     let protocol = r1.get("sp").and_then(Value::as_string).unwrap_or("s2k").to_string();
     if protocol != "s2k" && protocol != "s2k_fo" {
-        return Err(other(format!("Apple asked for an unsupported protocol: {protocol}")));
+        return Err(other(format!("Apple 要求使用不支持的协议：{protocol}")));
     }
     let digest = Sha256::digest(password.as_bytes());
     let input: Vec<u8> = if protocol == "s2k_fo" { hex::encode(digest).into_bytes() } else { digest.to_vec() };
@@ -339,7 +335,7 @@ async fn srp_login(gs: &GrandSlam, email: &str, password: &str) -> Result<Stage,
     let r2 = gs.plist_post(&url, &request_body(complete), None).await.map_err(gsa_failure)?;
     check(&r2)?;
     if !session.verify_server(&data(&r2, "M2")?) {
-        return Err(other("Apple's server proof did not verify"));
+        return Err(other("Apple 服务器身份证明校验失败"));
     }
     let spd_sealed = data(&r2, "spd")?;
     // isideload keys the session data on S, pysrp-based clients on H(S);
@@ -351,7 +347,7 @@ async fn srp_login(gs: &GrandSlam, email: &str, password: &str) -> Result<Stage,
         let raw = cbc::Decryptor::<aes::Aes256>::new_from_slices(&key, &iv[..16]).ok()?
             .decrypt_padded_vec_mut::<Pkcs7>(&spd_sealed).ok()?;
         bare_plist(&raw)
-    }).ok_or_else(|| other("cannot decrypt Apple's session data"))?;
+    }).ok_or_else(|| other("无法解密 Apple 会话数据"))?;
     let status = r2.get("Status").and_then(Value::as_dictionary).cloned().unwrap_or_default();
     match status.get("au").and_then(Value::as_string) {
         Some("trustedDeviceSecondaryAuth") => return Ok(Stage::TrustedDevice { spd, sent: false }),
@@ -372,8 +368,7 @@ fn gsa_failure(e: String) -> LoginError {
     if e.contains("HTTP 503") {
         LoginError::ServiceRefused("HTTP 503".into())
     } else if e.contains("HTTP 429") {
-        LoginError::Stop("Apple is limiting sign-ins for this account or network. Wait a while: every attempt \
-                          can extend the wait".into())
+        LoginError::Stop("Apple 正在限制此账号或网络的登录频率。请稍后重试，继续尝试可能延长等待时间。".into())
     } else {
         LoginError::Other(e)
     }
@@ -438,11 +433,11 @@ async fn trusted_device(gs: &GrandSlam, spd: &Dictionary, sent: bool, ask: &Code
         let reply: Dictionary = plist::from_bytes(text.as_bytes()).unwrap_or_default();
         match check(&reply) {
             Ok(()) => return Ok(()),
-            Err(LoginError::Other(e)) if e.contains("-21669") => hint = Some("That code was wrong. Try again.".into()),
+            Err(LoginError::Other(e)) if e.contains("-21669") => hint = Some("验证码错误，请重试。".into()),
             Err(e) => return Err(e),
         }
     }
-    Err(other("too many wrong codes"))
+    Err(other("验证码错误次数过多，请稍后重试"))
 }
 
 /// The id of the number to text in Apple's `trustedPhoneNumbers` (GET /auth,
@@ -511,11 +506,11 @@ async fn sms(gs: &GrandSlam, spd: &Dictionary, ask: &CodeAsker) -> Result<(), Lo
             return Ok(());
         }
         match service_error(&resp.json().await.unwrap_or_default()) {
-            Some((code, words)) if code != "-21669" => return Err(other(format!("Apple refused the code: {code} {words}"))),
-            _ => hint = Some("That code was wrong. Try again.".into()),
+            Some((code, words)) if code != "-21669" => return Err(other(format!("Apple 拒绝了验证码：{code} {words}"))),
+            _ => hint = Some("验证码错误，请重试。".into()),
         }
     }
-    Err(other("too many wrong codes"))
+    Err(other("验证码错误次数过多，请稍后重试"))
 }
 
 pub async fn app_token(gs: &GrandSlam, account: &mut Account) -> Result<(), LoginError> {
@@ -536,21 +531,21 @@ pub async fn app_token(gs: &GrandSlam, account: &mut Account) -> Result<(), Logi
     let url = gs.url("gsService").map_err(other)?;
     let reply = gs.plist_post(&url, &request_body(request), None).await.map_err(gsa_failure)?;
     check(&reply)?;
-    let sealed = reply.get("et").and_then(Value::as_data).ok_or_else(|| other("no encrypted token"))?;
+    let sealed = reply.get("et").and_then(Value::as_data).ok_or_else(|| other("Apple 未返回加密令牌"))?;
     if sealed.len() < 35 || &sealed[..3] != b"XYZ" {
-        return Err(other("unknown app token format"));
+        return Err(other("应用令牌格式无法识别"));
     }
     type Gcm16 = aes_gcm::AesGcm<aes::Aes256, U16>;
     let cipher = Gcm16::new_from_slice(&account.session_key).map_err(other)?;
     let opened = cipher.decrypt(aes_gcm::aead::generic_array::GenericArray::from_slice(&sealed[3..19]),
                                 Payload { msg: &sealed[19..], aad: &sealed[..3] })
-        .map_err(|_| other("cannot decrypt the app token"))?;
-    let token = bare_plist(&opened).ok_or_else(|| other("the app token is not a plist"))?;
+        .map_err(|_| other("无法解密应用令牌"))?;
+    let token = bare_plist(&opened).ok_or_else(|| other("应用令牌不是有效 plist"))?;
     if token.get("status-code").and_then(Value::as_signed_integer) != Some(200) {
-        return Err(other(format!("app token refused: {token:?}")));
+        return Err(other(format!("应用令牌被拒绝：{token:?}")));
     }
     let entry = token.get("t").and_then(Value::as_dictionary).and_then(|t| t.get(app))
-        .and_then(Value::as_dictionary).ok_or_else(|| other("no xcode token"))?;
+        .and_then(Value::as_dictionary).ok_or_else(|| other("Apple 未返回 Xcode 令牌"))?;
     account.xcode_token = entry.get("token").and_then(Value::as_string).unwrap_or("").to_string();
     account.xcode_expiry_ms = entry.get("expiry").and_then(Value::as_unsigned_integer).unwrap_or(0);
     Ok(())
@@ -568,7 +563,7 @@ async fn login_on(gs: &GrandSlam, email: &str, password: &str, ask: &CodeAsker) 
         stage = srp_login(gs, email, password).await?;
     }
     let Stage::LoggedIn(spd) = stage else {
-        return Err(other("Apple kept asking for a second factor"));
+        return Err(other("Apple 持续要求双重认证，请重新登录"));
     };
     let s = |k: &str| spd.get(k).and_then(Value::as_string).unwrap_or("").to_string();
     let b = |k: &str| spd.get(k).and_then(Value::as_data).map(<[u8]>::to_vec).unwrap_or_default();
@@ -616,7 +611,7 @@ pub async fn login(email: &str, password: &str, ask: &CodeAsker, status: &(dyn F
     -> Result<(GrandSlam, Account), LoginError>
 {
     let email = email.trim().to_lowercase();
-    let mut last = LoginError::Other("no anisette server answered".into());
+    let mut last = LoginError::Other("没有 Anisette 服务器响应".into());
     let (mut refused, mut no_code): (Vec<Claim>, Vec<Claim>) = (Vec::new(), Vec::new());
     let mut attempts = 0;
     let saved = Route::saved();
@@ -686,7 +681,7 @@ pub async fn login(email: &str, password: &str, ask: &CodeAsker, status: &(dyn F
 /// through the server and claim that signed in (the token belongs to that
 /// anisette identity).
 pub async fn resume() -> Result<(GrandSlam, Account), String> {
-    let mut account = Account::load().ok_or("not signed in")?;
+    let mut account = Account::load().ok_or("尚未登录 Apple ID")?;
     let route = Route::saved().unwrap_or_else(|| Route {
         server: anisette::chosen().unwrap_or_else(|| SERVERS[0].into()), claim: Claim::Advertised,
     });
@@ -746,10 +741,10 @@ pub async fn probe(server: &str, claim: Claim) -> String {
     let email = format!("baristore.probe{:08x}@icloud.com", rand::random::<u32>());
     let never: &CodeAsker = &|_, _| Box::pin(async { None });
     match login_on(&gs, &email, "not-a-password", never).await {
-        Err(LoginError::WrongPassword(why)) if why.starts_with("-20970") => "Apple accepts it".into(),
-        Err(LoginError::ServiceRefused(why)) => format!("Apple refuses it ({why})"),
+        Err(LoginError::WrongPassword(why)) if why.starts_with("-20970") => "Apple 接受此身份".into(),
+        Err(LoginError::ServiceRefused(why)) => format!("Apple 拒绝此身份（{why}）"),
         Err(e) => format!("{e:?}"),
-        Ok(_) => "signed in?".into(),
+        Ok(_) => "登录已响应".into(),
     }
 }
 

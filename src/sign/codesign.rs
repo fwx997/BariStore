@@ -89,27 +89,27 @@ fn le64(d: &[u8], o: usize) -> u64 {
 impl<'a> Thin<'a> {
     fn parse(data: &'a [u8]) -> Result<Thin<'a>, String> {
         if data.len() < 32 {
-            return Err("truncated Mach-O".into());
+            return Err("Mach-O 程序数据不完整".into());
         }
         match &data[..4] {
             [0xCF, 0xFA, 0xED, 0xFE] => {}
-            [0xCE, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCE] => return Err("this IPA contains a 32-bit binary; iOS 27 cannot run it".into()),
-            _ => return Err("not a little-endian 64-bit Mach-O".into()),
+            [0xCE, 0xFA, 0xED, 0xFE] | [0xFE, 0xED, 0xFA, 0xCE] => return Err("此 IPA 含有 32 位程序，iOS 27 无法运行".into()),
+            _ => return Err("程序不是小端 64 位 Mach-O 格式".into()),
         }
         let (filetype, ncmds, sizeofcmds) = (le32(data, 12), le32(data, 16), le32(data, 20));
         let end = 32 + sizeofcmds as usize;
         if end > data.len() {
-            return Err("Mach-O load commands run past the file".into());
+            return Err("Mach-O 加载指令超出文件范围".into());
         }
         let (mut text, mut linkedit, mut last, mut first_section, mut signature, mut uuid) = (None, None, 0u64, None, None, None);
         let mut off = 32;
         for _ in 0..ncmds {
             if off + 8 > end {
-                return Err("truncated load command".into());
+                return Err("加载指令不完整".into());
             }
             let (cmd, size) = (le32(data, off), le32(data, off + 4) as usize);
             if size < 8 || off + size > end {
-                return Err("bad load command size".into());
+                return Err("加载指令大小无效".into());
             }
             match cmd {
                 LC_SEGMENT_64 => {
@@ -144,25 +144,25 @@ impl<'a> Thin<'a> {
         }
         Ok(Thin {
             data, filetype, ncmds, sizeofcmds,
-            text: text.ok_or("no __TEXT segment")?,
-            linkedit: linkedit.ok_or("no __LINKEDIT segment")?,
+            text: text.ok_or("缺少 __TEXT 段")?,
+            linkedit: linkedit.ok_or("缺少 __LINKEDIT 段")?,
             last_fileoff: last, first_section, signature, uuid,
         })
     }
 
     fn code_end(&self) -> Result<usize, String> {
         if self.linkedit.fileoff != self.last_fileoff {
-            return Err("__LINKEDIT is not the last segment; this binary cannot be re-signed safely".into());
+            return Err("__LINKEDIT 不是最后一个段，无法安全地重新签名此程序".into());
         }
         let linkedit_end = (self.linkedit.fileoff + self.linkedit.filesize) as usize;
         if let Some((_, dataoff, datasize)) = self.signature {
             if (dataoff + datasize) as usize != self.data.len() || linkedit_end != self.data.len() {
-                return Err("the existing signature is not at the end of the binary".into());
+                return Err("现有签名不在程序文件末尾".into());
             }
             return Ok(dataoff as usize);
         }
         if linkedit_end != self.data.len() {
-            return Err("the binary has data after __LINKEDIT".into());
+            return Err("程序在 __LINKEDIT 之后仍有数据".into());
         }
         Ok(self.data.len())
     }
@@ -177,7 +177,7 @@ impl<'a> Thin<'a> {
             None => {
                 let at = 32 + self.sizeofcmds as usize;
                 if self.first_section.map_or(true, |f| (f as usize) < at + 16) {
-                    return Err("no room for a signature load command".into());
+                    return Err("没有足够空间写入签名加载指令".into());
                 }
                 d[16..20].copy_from_slice(&(self.ncmds + 1).to_le_bytes());
                 d[20..24].copy_from_slice(&(self.sizeofcmds + 16).to_le_bytes());
@@ -261,11 +261,11 @@ fn der_value(v: &Value) -> Result<Vec<u8>, String> {
     Ok(match v {
         Value::Boolean(b) => der::tlv(0x01, &[if *b { 0xFF } else { 0 }]),
         Value::String(s) => der::utf8(s),
-        Value::Integer(i) => der::int(i.as_unsigned().ok_or("negative entitlement integer")?),
+        Value::Integer(i) => der::int(i.as_unsigned().ok_or("签名权限包含负数整数")?),
         Value::Data(d) => der::octets(d),
         Value::Array(items) => der::tlv(0x30, &items.iter().map(der_value).collect::<Result<Vec<_>, _>>()?.concat()),
         Value::Dictionary(d) => der::tlv(0xB0, &der_entries(d)?),
-        other => return Err(format!("entitlement value {other:?} cannot be encoded")),
+        other => return Err(format!("无法编码签名权限值：{other:?}")),
     })
 }
 
@@ -373,7 +373,7 @@ pub fn cms(code_directory: &[u8], id: &Identity, sign: bool) -> Result<Vec<u8>, 
     let signed = der::set(&sorted_attrs);
     let signature = if sign {
         id.key.sign(Pkcs1v15Sign::new::<sha2::Sha256>(), &Sha256::digest(&signed))
-            .map_err(|e| format!("RSA signing failed: {e}"))?
+            .map_err(|e| format!("RSA 签名失败：{e}"))?
     } else {
         vec![0; rsa::traits::PublicKeyParts::size(&id.key)]
     };
@@ -448,7 +448,7 @@ fn sign_thin(data: &[u8], t: &Target, id: &Identity) -> Result<Vec<u8>, String> 
     let mut sb = superblob(blobs);
     sb.resize((sb.len() + 15) & !15, 0);
     if sb.len() != size {
-        return Err(format!("the signature of {} came out at {} bytes, not {size}", t.identifier, sb.len()));
+        return Err(format!("{} 的签名为 {} 字节，与预期 {size} 字节不符", t.identifier, sb.len()));
     }
     out.extend(sb);
     Ok(out)
@@ -480,9 +480,9 @@ fn page_hashes(body: &[u8]) -> Vec<[u8; 32]> {
 
 /// Signs a thin or fat (32-bit header) Mach-O.
 pub fn sign_macho(data: &[u8], t: &Target, id: &Identity) -> Result<Vec<u8>, String> {
-    let magic = u32::from_be_bytes(data.get(..4).ok_or("empty binary")?.try_into().unwrap());
+    let magic = u32::from_be_bytes(data.get(..4).ok_or("程序文件为空")?.try_into().unwrap());
     if magic == 0xCAFEBABF {
-        return Err("64-bit fat binaries are not supported".into());
+        return Err("暂不支持 64 位通用程序格式".into());
     }
     if magic != 0xCAFEBABE {
         return sign_thin(data, t, id);
@@ -490,13 +490,13 @@ pub fn sign_macho(data: &[u8], t: &Target, id: &Identity) -> Result<Vec<u8>, Str
     let be = |o: usize| u32::from_be_bytes(data[o..o + 4].try_into().unwrap());
     let count = be(4) as usize;
     if count > 16 || data.len() < 8 + count * 20 {
-        return Err("bad fat header".into());
+        return Err("通用程序头无效".into());
     }
     let mut slices = Vec::new();
     for i in 0..count {
         let b = 8 + i * 20;
         let (cpu, sub, off, size, align) = (be(b), be(b + 4), be(b + 8) as usize, be(b + 12) as usize, be(b + 16).max(4));
-        let slice = data.get(off..off + size).ok_or("fat slice runs past the file")?;
+        let slice = data.get(off..off + size).ok_or("程序架构数据超出文件范围")?;
         slices.push((cpu, sub, align, sign_thin(slice, t, id)?));
     }
     let mut out = (0xCAFEBABEu32).to_be_bytes().to_vec();

@@ -230,7 +230,7 @@ impl App {
             t.progress = None;
             match result {
                 Ok(msg) => { logf!("task: done {title}: {msg}"); t.step = msg; }
-                Err(e) => { logf!("task: failed {title}: {e}"); t.error = e; t.retry = retry; }
+                Err(e) => { logf!("task: failed {title}: {e}"); t.error = format!("操作失败：{e}"); t.retry = retry; }
             }
         });
     }
@@ -401,7 +401,7 @@ impl App {
             // account and says what failed.
             Err(e) => {
                 logf!("apple: saved session unusable: {e}");
-                Err(format!("Apple did not accept the saved sign-in ({e}). Try again, or sign in again in Options."))
+                Err(format!("Apple 未接受已保存的登录会话（{e}）。请重试，或前往“选项”重新登录。"))
             }
         }
     }
@@ -424,7 +424,7 @@ impl App {
         let app = self.clone();
         let status = move |text: String| app.step(text);
         let (gs, account) = gsa::login(email.trim(), &password, ask.as_ref(), &status).await.map_err(|e| e.to_string())?;
-        account.save().map_err(|e| format!("signed in, but the session could not be saved: {e}"))?;
+        account.save().map_err(|e| format!("已登录，但无法保存会话：{e}"))?;
         self.step("正在读取开发团队");
         let teams = portal::Portal { gs: &gs, account: &account }.teams().await.map_err(|e| e.to_string())?;
         let team = match teams.len() {
@@ -508,7 +508,7 @@ impl App {
         let v = {
             let i = self.inner.lock().unwrap();
             i.catalog.iter().find(|a| a.key == key).and_then(|a| a.versions.get(version)).cloned()
-                .ok_or("This version is no longer offered.")?
+                .ok_or("此版本已停止提供。")?
         };
         let names = store::ipa_names(&v).await?;
         let (extensions, removable) = crate::sign::bundle::extension_counts(names.iter().map(String::as_str));
@@ -519,14 +519,14 @@ impl App {
     /// (stable, nightly, alpha…) Updates follows.
     pub fn set_channel(&self, bundle_id: &str, channel: &str) -> Result<String, String> {
         let mut list = install::installed();
-        let e = list.iter_mut().find(|i| i.bundle_id == bundle_id).ok_or("BariStore did not install this app.")?;
+        let e = list.iter_mut().find(|i| i.bundle_id == bundle_id).ok_or("此应用不是由 BariStore 安装的。")?;
         let offered = {
             let i = self.inner.lock().unwrap();
             i.catalog.iter().filter(|a| a.key == e.store_key).flat_map(|a| &a.versions)
                 .any(|v| v.source_url == e.origin && v.channel == channel)
         };
         if !offered {
-            return Err("Its source does not offer that track.".into());
+            return Err("此应用源不提供该更新通道。".into());
         }
         e.channel = channel.to_string();
         install::save_installed(&list);
@@ -541,10 +541,10 @@ impl App {
         let url = url.trim().trim_end_matches('/');
         if url.is_empty() {
             state::save_settings(&json!({"anisette": ""}));
-            return Ok("Automatic: BariStore tries its servers in turn.".into());
+            return Ok("自动：BariStore 将依次尝试可用服务器。".into());
         }
         if !anisette::SERVERS.contains(&url) && !anisette::added().iter().any(|s| s == url) {
-            return Err("Add the server first.".into());
+            return Err("请先添加服务器。".into());
         }
         self.choose_anisette(url).await
     }
@@ -555,7 +555,7 @@ impl App {
         let url = url.trim().trim_end_matches('/');
         let host = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or("");
         if host.is_empty() || host.contains(char::is_whitespace) {
-            return Err("Enter the server's address, starting with https://".into());
+            return Err("请输入以 https:// 开头的服务器地址。".into());
         }
         let message = self.choose_anisette(url).await?;
         let mut list = anisette::added();
@@ -580,14 +580,14 @@ impl App {
         let info = anisette::Anisette::advertised(&gsa::http_client(), url).await?;
         state::save_settings(&json!({"anisette": url}));
         logf!("anisette: chosen {url} ({})", info.client_info);
-        Ok(format!("Saved. {} answers as {}.", url.split("://").nth(1).unwrap_or(url),
+        Ok(format!("已保存。{} 使用 {} 身份响应。", url.split("://").nth(1).unwrap_or(url),
                    info.client_info.split('>').next().unwrap_or("").trim_start_matches('<')))
     }
 
     pub fn add_source(&self, url: &str) -> Result<(), String> {
         let url = url.trim();
         if !url.starts_with("https://") {
-            return Err("The address must start with https://".into());
+            return Err("地址必须以 https:// 开头。".into());
         }
         let mut list = store::sources();
         if !list.iter().any(|s| s.url == url) {
@@ -622,16 +622,16 @@ impl App {
             (if session.udid.is_empty() { i.setup.udid.clone() } else { session.udid.clone() }, i.setup.device_name.clone())
         };
         if udid.is_empty() {
-            return Err("This device's UDID is unknown. Pair again (Options › Pairing).".into());
+            return Err("无法识别此设备的 UDID，请前往“选项 > 配对”重新配对。".into());
         }
-        Ok(Job { session, apple, team, udid, device_name: if name.is_empty() { "iOS device".into() } else { name },
+        Ok(Job { session, apple, team, udid, device_name: if name.is_empty() { "iOS 设备".into() } else { name },
                  shared: None, first: false, signed: Vec::new() })
     }
 
     fn team(&self) -> Result<portal::Team, String> {
         let i = self.inner.lock().unwrap();
         if i.setup.team.is_empty() {
-            return Err("Sign in to Apple first (Options › Apple ID).".into());
+            return Err("请先前往“选项 > Apple ID”登录 Apple 账号。".into());
         }
         Ok(portal::Team { id: i.setup.team.clone(), name: i.setup.team_name.clone(), kind: String::new(),
                           free: i.setup.free.unwrap_or(true) })
@@ -661,7 +661,7 @@ impl App {
         let app = self.clone();
         move |done, total| {
             let pct = (done * 100).checked_div(total).unwrap_or(0) as u32;
-            app.progress(format!("Downloading {} of {} MB", done / 1_000_000, total.max(done) / 1_000_000), pct);
+            app.progress(format!("正在下载：{} / {} MB", done / 1_000_000, total.max(done) / 1_000_000), pct);
         }
     }
 
@@ -693,8 +693,8 @@ impl App {
     {
         let (entry, v) = {
             let i = self.inner.lock().unwrap();
-            let entry = i.catalog.iter().find(|a| a.key == app_key).cloned().ok_or("This app is no longer in the store.")?;
-            let v = entry.versions.get(version).cloned().ok_or("This version is no longer offered.")?;
+            let entry = i.catalog.iter().find(|a| a.key == app_key).cloned().ok_or("此应用已不在商店中。")?;
+            let v = entry.versions.get(version).cloned().ok_or("此版本已停止提供。")?;
             (entry, v)
         };
         let mut job = self.job().await?;
@@ -716,7 +716,7 @@ impl App {
     pub async fn install_local(&self, path: &str, opts: Options, reuse: install::Reuse) -> Result<String, String> {
         let path = std::path::Path::new(path);
         if path.parent() != Some(state::path("ipas").as_path()) {
-            return Err("That file is not one BariStore received.".into());
+            return Err("此文件不是 BariStore 接收的文件。".into());
         }
         let info = crate::sign::bundle::peek(path)?;
         let mut job = self.job().await?;
@@ -748,7 +748,7 @@ impl App {
         }
         let app = self.clone();
         let status = move |stage: &str, pct: u32| {
-            let what = if stage == "Uploading" { "Uploading" } else { "Installing" };
+            let what = if stage == "Uploading" { "正在上传" } else { "正在安装" };
             app.progress(format!("{what} {pct}%"), pct);
         };
         entry.bundle_id = prepared.main_id.clone();
@@ -773,7 +773,7 @@ impl App {
             recovery_handoff::complete(&job.session, &prepared.main_id, &package, &shared.cert, &job.apple.1.email, &server)
                 .await.map_err(|e| format!("三合一已安装，配置交接未完成。{e}"))?;
         } else if let Some(record) = flow::load_record().filter(|_| install::reads_pairing_file(&entry.kind)) {
-            self.step("Giving the app the pairing file");
+            self.step("正在向应用写入配对文件");
             if let Err(e) = install::place_pairing_file(&job.session, &prepared.main_id, &entry.kind, &record).await {
                 logf!("install: pairing file not placed: {e}");
             }
@@ -784,12 +784,12 @@ impl App {
         job.first |= first;
         job.signed.push(entry.bundle_id.clone());
         let memory = if opts_memory && !prepared.increased_memory {
-            " Apple did not add Increased Memory Limit to its profile."
+            " Apple 未在描述文件中授权提高内存上限。"
         } else { "" };
         let trust = if first {
-            " First trust your Apple ID in Settings › General › VPN & Device Management."
+            " 请先前往“设置 > 通用 > VPN 与设备管理”信任你的 Apple ID。"
         } else { "" };
-        Ok(format!("{} is installed.{memory}{trust}", entry.name))
+        Ok(format!("{} 已安装。{memory}{trust}", entry.name))
     }
 
     /// The end of an install, update or refresh: LiveContainer, signed by
@@ -803,26 +803,26 @@ impl App {
         let Some(lc) = install::installed().into_iter().find(|e| job.signed.contains(&e.bundle_id)
             && install::takes_certificate(&e.kind) && e.cert_serial == cert.serial && e.lc_cert != cert.serial)
         else { return String::new() };
-        let offer = || self.offer_next(json!({"label": "Give LiveContainer the certificate", "action": "lc_certificate",
+        let offer = || self.offer_next(json!({"label": "将证书交给 LiveContainer", "action": "lc_certificate",
                                               "bundle_id": lc.bundle_id, "name": lc.name}));
         if job.first {
             offer();
-            return format!(" Then give {} the certificate: it opens and stores it for its JIT-less mode.", lc.name);
+            return format!(" 随后将证书交给 {}：它会打开并保存证书，用于免 JIT 模式。", lc.name);
         }
-        self.step(format!("Giving {} the certificate", lc.name));
+        self.step(format!("正在将证书交给 {}", lc.name));
         match give_certificate(cert).await {
-            Ok(true) => format!(" {} opened and stored the certificate for its JIT-less mode.", lc.name),
+            Ok(true) => format!(" {} 已打开并保存免 JIT 模式所需证书。", lc.name),
             other => {
                 logf!("livecontainer: the certificate was not sent ({other:?})");
                 offer();
-                format!(" {} needs the new certificate for its JIT-less mode: tap the button below.", lc.name)
+                format!(" {} 的免 JIT 模式需要新证书，请点按下方按钮。", lc.name)
             }
         }
     }
 
     pub async fn refresh_app(&self, bundle_id: &str) -> Result<String, String> {
         let entry = install::installed().into_iter().find(|i| i.bundle_id == bundle_id)
-            .ok_or("BariStore did not install this app.")?;
+            .ok_or("此应用不是由 BariStore 安装的。")?;
         self.refresh(vec![entry]).await
     }
 
@@ -848,7 +848,7 @@ impl App {
         let app = self.clone();
         let status = move |s: String| app.step(s);
         let (gone, mut refreshed, slow) = {
-            let shared = job.shared.as_ref().ok_or("no answer from Apple")?;
+            let shared = job.shared.as_ref().ok_or("Apple 未响应")?;
             let gone = self.forget_missing(&shared.on_device);
             let list: Vec<Installed> = list.into_iter().filter(|e| !gone.iter().any(|g| g.bundle_id == e.bundle_id)).collect();
             let portal = portal::Portal { gs: &job.apple.0, account: &job.apple.1 };
@@ -880,7 +880,7 @@ impl App {
         for (n, entry) in slow.into_iter().enumerate() {
             if total > 1 {
                 if let Some(t) = self.inner.lock().unwrap().task.as_mut() {
-                    t.title = format!("Signing again: {} of {total}", n + 1);
+                    t.title = format!("正在重新签名：{} / {total}", n + 1);
                 }
             }
             let (name, id) = (entry.name.clone(), entry.bundle_id.clone());
@@ -896,26 +896,24 @@ impl App {
         let until = install::installed().iter().filter(|e| refreshed.contains(&e.bundle_id))
             .map(|e| e.expires).filter(|e| *e > 0).min();
         let more = until.map(|u| match (u.saturating_sub(unix_now()) + 43_200) / 86_400 {
-            0 => " for less than a day".to_string(),
-            1 => " for 1 more day".to_string(),
-            days => format!(" for {days} more days"),
+            0 => "，有效期不足一天".to_string(),
+            1 => "，有效期还有一天".to_string(),
+            days => format!("，有效期还有 {days} 天"),
         }).unwrap_or_default();
         let mut text = match (refreshed.len(), single) {
             (0, _) => String::new(),
-            (_, Some(name)) => format!("{name} is refreshed{more}."),
-            (n, None) => format!("{n} app{} refreshed{more}.", if n == 1 { "" } else { "s" }),
+            (_, Some(name)) => format!("{name} 已续签{more}。"),
+            (n, None) => format!("已续签 {n} 个应用{more}。"),
         };
         if !gone.is_empty() {
             let names: Vec<&str> = gone.iter().map(|g| g.name.as_str()).collect();
-            text = format!("{text}{}{} {} no longer on this device: BariStore forgot {}.", if text.is_empty() { "" } else { " " },
-                           names.join(", "), if names.len() == 1 { "is" } else { "are" },
-                           if names.len() == 1 { "it" } else { "them" });
+            text = format!("{text}{}以下应用已不在此设备上，BariStore 已移除其记录：{}。", if text.is_empty() { "" } else { " " }, names.join("、"));
         }
         text.push_str(&lc);
         if failed.is_empty() {
             Ok(text.trim_start().to_string())
         } else {
-            Err(format!("{text}{}Not refreshed:\n{}", if text.is_empty() { "" } else { "\n" }, failed.join("\n")))
+            Err(format!("{text}{}以下应用未续签：\n{}", if text.is_empty() { "" } else { "\n" }, failed.join("\n")))
         }
     }
 
@@ -945,7 +943,7 @@ impl App {
         if !std::path::Path::new(&entry.ipa_path).is_file() {
             // Cleared from the cache: download it again from where it came from.
             if entry.source_url.is_empty() {
-                return Err("The IPA this app was installed from is gone. Add it again with Add IPA.".into());
+                return Err("此应用的原始 IPA 已不在本机，请通过“添加 IPA”重新导入。".into());
             }
             let v = store::Version {
                 source: String::new(), source_url: String::new(), channel: String::new(), version: entry.version.clone(),
@@ -993,8 +991,8 @@ impl App {
 
     async fn update_one(&self, job: &mut Job, bundle_id: &str) -> Result<String, String> {
         let mut entry = install::installed().into_iter().find(|i| i.bundle_id == bundle_id)
-            .ok_or("BariStore did not install this app.")?;
-        let (_, _, v) = self.offer(&entry).ok_or("Its source no longer offers it.")?;
+            .ok_or("此应用不是由 BariStore 安装的。")?;
+        let (_, _, v) = self.offer(&entry).ok_or("该应用源已不再提供此应用。")?;
         let path = store::download(&v, &self.downloading()).await?;
         let old = std::mem::replace(&mut entry.ipa_path, path.to_string_lossy().into());
         if old != entry.ipa_path && !install::installed().iter().any(|o| o.bundle_id != entry.bundle_id && o.ipa_path == old) {
@@ -1005,7 +1003,7 @@ impl App {
         entry.source_url = v.url.clone();
         let opts = entry.signing_options();
         self.sign_and_install(job, entry.ipa_path.clone().into(), opts, install::Reuse::default(), entry).await?;
-        Ok(format!("{name} is updated to {}.", v.version))
+        Ok(format!("{name} 已更新至 {}。", v.version))
     }
 
     /// Every update in one task: the device, the Apple ID and what Apple
@@ -1013,14 +1011,14 @@ impl App {
     pub async fn update_all(&self) -> Result<String, String> {
         let list = self.updates();
         if list.is_empty() {
-            return Ok("No updates found.".into());
+            return Ok("未发现更新。".into());
         }
         let mut job = self.job().await?;
         let mut failed = Vec::new();
         for (n, u) in list.iter().enumerate() {
             let (id, name) = (u["bundle_id"].as_str().unwrap_or(""), u["name"].as_str().unwrap_or(""));
             if let Some(t) = self.inner.lock().unwrap().task.as_mut() {
-                t.title = format!("Updating {} of {}", n + 1, list.len());
+                t.title = format!("正在更新：{} / {}", n + 1, list.len());
             }
             if let Err(err) = self.update_one(&mut job, id).await {
                 logf!("update: {name}: {err}");
@@ -1029,7 +1027,7 @@ impl App {
         }
         let lc = self.finish(&job).await;
         if failed.is_empty() {
-            Ok(format!("{} app{} updated.{lc}", list.len(), if list.len() == 1 { "" } else { "s" }))
+            Ok(format!("已更新 {} 个应用。{lc}", list.len()))
         } else {
             Err(failed.join("\n"))
         }
@@ -1048,10 +1046,10 @@ impl App {
     /// downloaded for this.
     pub fn set_app_options(&self, bundle_id: &str, memory: bool, icon: Option<&str>) -> Result<bool, String> {
         let mut list = install::installed();
-        let e = list.iter_mut().find(|i| i.bundle_id == bundle_id).ok_or("BariStore did not install this app.")?;
+        let e = list.iter_mut().find(|i| i.bundle_id == bundle_id).ok_or("此应用不是由 BariStore 安装的。")?;
         if let Some(icon) = icon {
             if !icon.is_empty() && crate::icons::custom_icon(icon).is_none() {
-                return Err("The icon you chose is gone: choose it again.".into());
+                return Err("所选图标已不存在，请重新选择。".into());
             }
             e.options.icon = icon.to_string();
         }
@@ -1065,9 +1063,9 @@ impl App {
     /// and installs it over itself: its data and App IDs stay.
     pub async fn sign_again(&self, bundle_id: &str) -> Result<String, String> {
         let entry = install::installed().into_iter().find(|i| i.bundle_id == bundle_id)
-            .ok_or("BariStore did not install this app.")?;
+            .ok_or("此应用不是由 BariStore 安装的。")?;
         if !std::path::Path::new(&entry.ipa_path).is_file() {
-            return Err("BariStore no longer has this app's IPA. The change is kept for its next update.".into());
+            return Err("BariStore 已没有此应用的 IPA，本次设置将在下次更新时应用。".into());
         }
         let mut job = self.job().await?;
         let done = self.resign(&mut job, entry).await?;
@@ -1085,25 +1083,25 @@ impl App {
     pub async fn lc_install(&self, key: &str, version: usize) -> Result<String, String> {
         let (name, v) = {
             let i = self.inner.lock().unwrap();
-            let app = i.catalog.iter().find(|a| a.key == key).ok_or("This app is no longer in the store.")?;
-            (app.name.clone(), app.versions.get(version).ok_or("This version is no longer offered.")?.clone())
+            let app = i.catalog.iter().find(|a| a.key == key).ok_or("此应用已不在商店中。")?;
+            (app.name.clone(), app.versions.get(version).ok_or("此版本已停止提供。")?.clone())
         };
         if let Some(source) = store::sources().into_iter().find(|s| s.url == v.source_url) {
-            self.step("Checking LiveContainer's sources");
+            self.step("正在检查 LiveContainer 的应用源");
             match self.lc_sources().await {
                 Ok(listed) if !listed.iter().any(|u| u.trim_end_matches('/') == source.url.trim_end_matches('/')) => {
-                    self.step("Opening LiveContainer");
+                    self.step("正在打开 LiveContainer");
                     open_livecontainer(&format!("livecontainer://source?url={}", install::percent_encode(&source.url)))
                         .await?;
-                    return Ok(format!("LiveContainer has {} in its Sources now and shows its apps: tap {name} there                                        to install it.", source.name));
+                    return Ok(format!("LiveContainer 已添加应用源 {} 并显示其中的应用，请在那里点按 {name} 安装。", source.name));
                 }
                 Ok(_) => {}
                 Err(e) => logf!("livecontainer: its sources cannot be read ({e}); installing {name} directly"),
             }
         }
-        self.step("Opening LiveContainer");
+        self.step("正在打开 LiveContainer");
         open_livecontainer(&format!("livecontainer://install?url={}", install::percent_encode(&v.url))).await?;
-        Ok(format!("LiveContainer downloads and installs {name}."))
+        Ok(format!("LiveContainer 正在下载并安装 {name}。"))
     }
 
     /// The AltSources LiveContainer lists (LCAltStoreSourceURLs in its
@@ -1116,7 +1114,7 @@ impl App {
             .find(|id| id.starts_with("com.kdt.livecontainer"))
             .or_else(|| install::installed().into_iter()
                 .find(|i| i.kind == install::LIVECONTAINER || i.kind == install::LIVECONTAINER_SIDESTORE).map(|i| i.bundle_id))
-            .ok_or("LiveContainer is not on this device")?;
+            .ok_or("此设备未安装 LiveContainer")?;
         let mut afc = services::app_container(&s, &id, false).await?;
         let prefs = afc.read_file(&format!("/Library/Preferences/{id}.plist"), 4 << 20).await.unwrap_or_default();
         if prefs.is_empty() {
@@ -1134,13 +1132,13 @@ impl App {
     pub async fn lc_install_local(&self, path: &str) -> Result<String, String> {
         let path = std::path::Path::new(path);
         if path.parent() != Some(state::path("ipas").as_path()) {
-            return Err("That file is not one BariStore received.".into());
+            return Err("此文件不是 BariStore 接收的文件。".into());
         }
         let info = crate::sign::bundle::peek(path)?;
         let share = crate::web::Share::new(path)?;
-        self.step("Opening LiveContainer");
+        self.step("正在打开 LiveContainer");
         open_livecontainer(&format!("livecontainer://install?url={}", install::percent_encode(&share.url()))).await?;
-        self.step(format!("Waiting for LiveContainer to ask for {}", info.name));
+        self.step(format!("正在等待 LiveContainer 请求 {}", info.name));
         let mut last = (0, std::time::Instant::now());
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -1150,18 +1148,18 @@ impl App {
             }
             if sent != last.0 {
                 last = (sent, std::time::Instant::now());
-                self.progress(format!("LiveContainer is receiving {}: {} of {} MB", info.name, sent / 1_000_000,
+                self.progress(format!("LiveContainer 正在接收 {}：{} / {} MB", info.name, sent / 1_000_000,
                                       size / 1_000_000), (sent * 100 / size.max(1)) as u32);
             } else if last.1.elapsed() > std::time::Duration::from_secs(if sent == 0 { 120 } else { 60 }) {
                 return Err(if sent == 0 {
-                    "LiveContainer did not ask for the app. Open LiveContainer, then try again.".into()
+                    "LiveContainer 未请求应用文件。请打开 LiveContainer 后重试。".into()
                 } else {
-                    "LiveContainer stopped receiving the app. Try again.".into()
+                    "LiveContainer 已停止接收应用文件，请重试。".into()
                 });
             }
         }
         logf!("livecontainer: {} sent ({} MB)", info.name, share.size() / 1_000_000);
-        Ok(format!("LiveContainer received {} and installs it now.", info.name))
+        Ok(format!("LiveContainer 已收到 {}，正在安装。", info.name))
     }
 
     /// Whether the release BariStore updates from holds a build other than
@@ -1211,17 +1209,17 @@ impl App {
     pub async fn revoke_certificate(&self, serial: &str) -> Result<String, String> {
         let apple = self.apple().await?;
         let team = self.team()?;
-        self.step("Revoking the certificate");
+        self.step("正在吊销证书");
         portal::Portal { gs: &apple.0, account: &apple.1 }.revoke(&team.id, serial).await.map_err(|e| e.to_string())?;
         logf!("certificates: revoked {serial}");
-        Ok("Revoked. Apps signed with it stop opening until they are installed again.".into())
+        Ok("证书已吊销。使用此证书签名的应用将无法打开，需重新安装。".into())
     }
 
     /// The certificate BariStore signs with (made when there is none).
     async fn signing_cert(&self) -> Result<portal::DevCert, String> {
         let apple = self.apple().await?;
         let team = self.team()?;
-        self.step("Loading the signing certificate");
+        self.step("正在读取签名证书");
         let ask = self.asker();
         install::certificate(&portal::Portal { gs: &apple.0, account: &apple.1 }, &team.id, ask.as_ref()).await
     }
@@ -1244,7 +1242,7 @@ impl App {
     pub async fn import_certificate(&self, p12_base64: &str, password: &str) -> Result<String, String> {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD.decode(p12_base64.trim())
-            .map_err(|_| "That file is not a .p12.".to_string())?;
+            .map_err(|_| "此文件不是 .p12 证书。".to_string())?;
         let (cert, key) = crate::sign::p12::open(&bytes, password)?;
         let apple = self.apple().await?;
         let team = self.team()?;
@@ -1252,22 +1250,18 @@ impl App {
         let serial = portal::Portal { gs: &apple.0, account: &apple.1 }.adopt(&team.id, &cert, &key).await
             .map_err(|e| e.to_string())?;
         logf!("certificates: imported {serial}; BariStore signs with it now");
-        Ok("BariStore signs with this certificate now, as the device it came from does, so neither revokes the \
-            other's. Apps installed here with another certificate are signed again at their next refresh.".into())
+        Ok("BariStore 现在与原设备共用此签名证书，双方不会互相吊销证书。本设备上使用其他证书安装的应用将在下次续签时重新签名。".into())
     }
 
     /// LiveContainer stores the certificate (JIT-less mode) from its
     /// livecontainer://certificate URL, the way SideStore hands it over.
     pub async fn lc_certificate(&self) -> Result<String, String> {
         let cert = self.signing_cert().await?;
-        self.step("Opening LiveContainer");
+        self.step("正在打开 LiveContainer");
         match give_certificate(&cert).await {
-            Ok(true) => Ok("Sent to LiveContainer: its Settings tab shows the certificate. If iOS said Untrusted \
-                            Developer, trust your Apple ID in Settings › General › VPN & Device Management and try \
-                            again.".into()),
-            Ok(false) => Err("iOS did not open LiveContainer. Trust your Apple ID in Settings › General › VPN & \
-                              Device Management, open LiveContainer once, then try again.".into()),
-            Err(e) => Err(format!("Minis could not open LiveContainer: {e}")),
+            Ok(true) => Ok("已发送至 LiveContainer，可在其设置中查看证书。若 iOS 提示“不受信任的开发者”，请前往“设置 > 通用 > VPN 与设备管理”信任你的 Apple ID 后重试。".into()),
+            Ok(false) => Err("iOS 未打开 LiveContainer。请在“设置 > 通用 > VPN 与设备管理”信任你的 Apple ID，打开一次 LiveContainer 后重试。".into()),
+            Err(e) => Err(format!("Minis 无法打开 LiveContainer：{e}")),
         }
     }
 
@@ -1275,22 +1269,21 @@ impl App {
     /// then the app started under the debugger.
     pub async fn enable_jit(&self, bundle_id: &str) -> Result<String, String> {
         let name = install::installed().into_iter().find(|i| i.bundle_id == bundle_id).map(|i| i.name)
-            .ok_or("BariStore did not install this app.")?;
+            .ok_or("此应用不是由 BariStore 安装的。")?;
         let s = self.device().await?;
         if self.inner.lock().unwrap().setup.devmode == Some(false) {
             return Err(DEVMODE_OFF.into());
         }
         let app = self.clone();
         let progress = move |text: String| app.step(text);
-        self.step("Checking the developer disk image");
+        self.step("正在检查开发者磁盘映像");
         if !crate::device::jit::ddi_installed(&s).await? {
             let bytes = crate::device::jit::ddi_download_size().await?;
             if bytes > 0 {
-                let message = format!("The first time, JIT needs Apple's developer disk image: about {} MB is \
-                                       downloaded once.", bytes.div_ceil(1_000_000));
-                let pick = self.ask("choice", "Developer disk image", &message, &["Download", "Cancel"]).await;
-                if pick.as_deref() != Some("Download") {
-                    return Err("Cancelled: nothing was downloaded.".into());
+                let message = format!("首次使用 JIT 需要下载 Apple 开发者磁盘映像，约 {} MB，只需下载一次。", bytes.div_ceil(1_000_000));
+                let pick = self.ask("choice", "开发者磁盘映像", &message, &["下载", "取消"]).await;
+                if pick.as_deref() != Some("下载") {
+                    return Err("已取消，未下载任何文件。".into());
                 }
             }
         }
@@ -1306,7 +1299,7 @@ impl App {
 
     pub async fn delete_app(&self, bundle_id: &str) -> Result<String, String> {
         let s = self.device().await?;
-        self.step("Deleting");
+        self.step("正在删除");
         services::uninstall(&s, bundle_id).await?;
         let mut list = install::installed();
         if let Some(e) = list.iter().find(|i| i.bundle_id == bundle_id) {
@@ -1319,7 +1312,7 @@ impl App {
         install::save_installed(&list);
         self.load_device_apps().await.ok();
         self.inner.lock().unwrap().app_ids = Json::Null;
-        Ok("Deleted. Its App IDs stay reserved until they expire and can be reused.".into())
+        Ok("应用已删除。其 App ID 会保留至到期，并可复用。".into())
     }
 
     pub async fn load_device_apps(&self) -> Result<(), String> {
@@ -1344,14 +1337,14 @@ impl App {
         let kind = install::installed().into_iter().find(|i| i.bundle_id == bundle_id).map(|i| i.kind)
             .unwrap_or_default();
         if !install::reads_pairing_file(&kind) {
-            return Err("This app does not read a pairing file.".into());
+            return Err("此应用不使用配对文件。".into());
         }
         let s = self.device().await?;
         let record = flow::load_record().ok_or("设备尚未配对。")?;
         if install::place_pairing_file(&s, bundle_id, &kind, &record).await? {
-            Ok("The app has the pairing file now.".into())
+            Ok("配对文件已写入应用。".into())
         } else {
-            Err("This app does not read a pairing file.".into())
+            Err("此应用不使用配对文件。".into())
         }
     }
 
@@ -1410,7 +1403,7 @@ impl App {
         let stored = stored_ipas();
         freed += remove_ipas(|p| !stored.iter().any(|s| s == p), self.busy());
         logf!("cache: cleared {} MB", freed / 1_000_000);
-        format!("Freed {} MB.", (freed + 500_000) / 1_000_000)
+        format!("已释放 {} MB。", (freed + 500_000) / 1_000_000)
     }
 
     /// Options › Clear stored IPAs: the IPA each installed app was signed
@@ -1421,7 +1414,7 @@ impl App {
         let stored = stored_ipas();
         let freed = remove_ipas(|p| stored.iter().any(|s| s == p), self.busy());
         logf!("cache: stored IPAs cleared, {} MB", freed / 1_000_000);
-        format!("Freed {} MB.", (freed + 500_000) / 1_000_000)
+        format!("已释放 {} MB。", (freed + 500_000) / 1_000_000)
     }
 
     /// Options' sizes: the cache (pictures, catalog copy, IPAs no app needs)
@@ -1441,14 +1434,14 @@ impl App {
     pub async fn update(&self) -> Result<String, String> {
         let app = self.clone();
         match crate::update::download_and_replace(&move |s| app.step(s)).await? {
-            crate::update::Outcome::UpToDate => Ok(format!("BariStore {} is the newest build.", env!("CARGO_PKG_VERSION"))),
+            crate::update::Outcome::UpToDate => Ok(format!("BariStore {} 已是最新版本。", env!("CARGO_PKG_VERSION"))),
             crate::update::Outcome::Updated(version) => {
                 // The supervisor starts the new build at the same address.
                 tokio::spawn(async {
                     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                     std::process::exit(crate::UPDATED);
                 });
-                Ok(format!("Updated to {version}. BariStore restarts; this page reloads by itself."))
+                Ok(format!("已更新至 {version}。BariStore 将重启，此页面会自动重新加载。"))
             }
         }
     }
@@ -1487,9 +1480,8 @@ async fn give_certificate(cert: &portal::DevCert) -> Result<bool, String> {
 async fn open_livecontainer(url: &str) -> Result<(), String> {
     match minis::open_url(url).await {
         Ok(true) => Ok(()),
-        Ok(false) => Err("iOS did not open LiveContainer. Install it (Featured › LiveContainer), trust your Apple ID \
-                          in Settings › General › VPN & Device Management, open it once, then try again.".into()),
-        Err(e) => Err(format!("Minis could not open LiveContainer: {e}")),
+        Ok(false) => Err("iOS 未打开 LiveContainer。请通过“精选 > LiveContainer”安装，并在“设置 > 通用 > VPN 与设备管理”信任你的 Apple ID，打开一次后重试。".into()),
+        Err(e) => Err(format!("Minis 无法打开 LiveContainer：{e}")),
     }
 }
 
@@ -1531,14 +1523,14 @@ fn label_app_ids(ids: &[portal::AppId], apps: &[(String, String)], installed: &[
         let (title, note, app) = match holder(&a.identifier) {
             Some((bundle, name)) if *bundle == a.identifier => {
                 if reused(bundle, name) {
-                    (a.name.clone(), format!("used by {name}"), name.clone())
+                    (a.name.clone(), format!("由 {name} 使用"), name.clone())
                 } else {
                     (name.clone(), String::new(), name.clone())
                 }
             }
             Some((bundle, name)) => {
                 let note = match app_id_name(bundle).filter(|_| reused(bundle, name)) {
-                    Some(parent) => format!("created under the {parent} App ID"),
+                    Some(parent) => format!("创建于 {parent} App ID 下"),
                     None => "extension".into(),
                 };
                 (name.clone(), note, name.clone())
@@ -1546,7 +1538,7 @@ fn label_app_ids(ids: &[portal::AppId], apps: &[(String, String)], installed: &[
             None => {
                 let parent = ids.iter().filter(|p| a.identifier.starts_with(&format!("{}.", p.identifier)))
                     .max_by_key(|p| p.identifier.len());
-                (a.name.clone(), parent.map(|p| format!("under {}", p.name)).unwrap_or_default(), String::new())
+                (a.name.clone(), parent.map(|p| format!("位于 {} 下", p.name)).unwrap_or_default(), String::new())
             }
         };
         json!({"identifier": a.identifier, "name": a.name, "expires": a.expires, "app": app,
@@ -1570,7 +1562,7 @@ struct Job {
     signed: Vec<String>,
 }
 
-const DEVMODE_OFF: &str = "Developer Mode is off. Turn it on in Settings › Privacy & Security, then try again.";
+const DEVMODE_OFF: &str = "开发者模式未开启。请前往“设置 > 隐私与安全性”开启后重试。";
 
 /// The team file: id, name, and whether it is free ("free"/"paid").
 fn save_team(team: &portal::Team) {
@@ -1610,8 +1602,7 @@ fn stopped_task() -> Option<Task> {
     let title = saved["title"].as_str()?.to_string();
     logf!("task: {title} did not finish: BariStore stopped during it");
     Some(Task {
-        error: "BariStore stopped before this was done and started again: iOS may have left Minis too little \
-                memory, or BariStore was closed. Try again.".into(),
+        error: "任务完成前 BariStore 已停止并重新启动，可能是 iOS 分配给 Minis 的内存不足，或 BariStore 被关闭。请重试。".into(),
         retry: saved.get("retry").filter(|r| !r.is_null()).cloned(),
         title, done: true, ..Default::default()
     })
@@ -1697,11 +1688,11 @@ mod tests {
         let labels = label_app_ids(&ids, &apps, &installed);
         let row = |i: usize| (labels[i]["title"].as_str().unwrap(), labels[i]["note"].as_str().unwrap(),
                               labels[i]["app"].as_str().unwrap());
-        assert_eq!(row(0), ("AltStore", "used by Husk", "Husk"));
-        assert_eq!(row(1), ("Husk", "created under the AltStore App ID", "Husk"));
+        assert_eq!(row(0), ("AltStore", "由 Husk 使用", "Husk"));
+        assert_eq!(row(1), ("Husk", "创建于 AltStore App ID 下", "Husk"));
         assert_eq!(row(2), ("LiveContainer", "", "LiveContainer"));
         assert_eq!(row(3), ("LiveContainer", "extension", "LiveContainer"));
         assert_eq!(row(4), ("SideStore", "", ""));
-        assert_eq!(row(5), ("AltWidget", "under SideStore", ""));
+        assert_eq!(row(5), ("AltWidget", "位于 SideStore 下", ""));
     }
 }

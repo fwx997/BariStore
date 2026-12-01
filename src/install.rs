@@ -101,11 +101,11 @@ pub fn custom_identifier(typed: &str, team: &str) -> Result<String, String> {
     let ok = id.contains('.') && !id.starts_with('.') && !id.ends_with('.') && !id.contains("..")
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
     if !ok {
-        return Err("A custom App ID looks like com.example.app: letters, digits, '-' and dots.".into());
+        return Err("自定义 App ID 应类似 com.example.app，仅使用字母、数字、连字符和句点。".into());
     }
     let full = new_identifier(id, team);
     if full.len() > 155 {
-        return Err("That App ID is too long.".into());
+        return Err("此 App ID 过长。".into());
     }
     Ok(full)
 }
@@ -370,9 +370,8 @@ async fn fit_app_ids(ctx: &Context<'_>, apps: &[&bundle::Bundle], main: &bundle:
         .filter(|a| !in_use(&a.identifier) && !taken.contains(&a.identifier)).collect();
     let next = existing.iter().map(|a| a.expires).filter(|e| *e > 0).min();
     let out_of_ids = |ids: &BTreeMap<String, String>| {
-        let when = next.map(|e| format!(" The next one frees up on {}.", date(e))).unwrap_or_default();
-        format!("Not enough App IDs: this app needs {}, {left} of {FREE_APP_IDS} are left.{when} \
-                 Remove extensions needs fewer.", missing(ids))
+        let when = next.map(|e| format!(" 下一个名额将于 {} 释放。", date(e))).unwrap_or_default();
+        format!("App ID 不足：此应用需要 {} 个，{FREE_APP_IDS} 个名额中剩余 {left} 个。{when}移除扩展可减少所需名额。", missing(ids))
     };
     if missing(ids) > left && !known(&ids[&main.dir]) {
         if free.is_empty() {
@@ -382,9 +381,7 @@ async fn fit_app_ids(ctx: &Context<'_>, apps: &[&bundle::Bundle], main: &bundle:
         let labels: Vec<String> = free.iter().map(|a| format!("{} ({})", a.name, a.identifier)).collect();
         let mut options = labels.clone();
         options.push("取消".into());
-        let message = format!("This app needs {} new App IDs and {left} of {FREE_APP_IDS} are left. Reuse the App ID \
-                               of an app that is not on this device (one your other device uses keeps working \
-                               there until its next refresh):", missing(ids));
+        let message = format!("此应用需要 {} 个新 App ID，{FREE_APP_IDS} 个名额中剩余 {left} 个。请选择本设备已不使用的 App ID 进行复用；若另一台设备正在使用该 ID，其应用可继续运行至下一次续签：", missing(ids));
         let pick = (ctx.ask)("App ID 不足".into(), message, options).await;
         let Some(index) = pick.and_then(|p| labels.iter().position(|l| *l == p)) else {
             return Err("已取消".into());
@@ -413,7 +410,7 @@ async fn fit_app_ids(ctx: &Context<'_>, apps: &[&bundle::Bundle], main: &bundle:
 }
 
 /// What the user answers to import a certificate instead of revoking one.
-pub const IMPORT_INSTEAD: &str = "Import that device's certificate instead";
+pub const IMPORT_INSTEAD: &str = "改为导入另一台设备的证书";
 
 /// The signing certificate. When the Apple ID has no room for a new one,
 /// the user picks one to revoke: nothing is revoked without asking (a
@@ -424,8 +421,8 @@ pub async fn certificate(portal: &Portal<'_>, team: &str, ask: &Asker) -> Result
         Err(e) if e.code == portal::CERTS_FULL => {
             let certs = portal.certificate_list(team).await.map_err(|e| e.to_string())?;
             let labels: Vec<String> = certs.iter().map(|c| {
-                let until = if c.expires > 0 { format!(", until {}", date(c.expires)) } else { String::new() };
-                format!("Revoke {}{until} ({})", c.name, &c.serial[c.serial.len().saturating_sub(6)..])
+                let until = if c.expires > 0 { format!("，有效期至 {}", date(c.expires)) } else { String::new() };
+                format!("吊销 {}{until}（{}）", c.name, &c.serial[c.serial.len().saturating_sub(6)..])
             }).collect();
             let another = certs.iter().any(|c| c.name == portal::MACHINE_NAME);
             let mut options = labels.clone();
@@ -434,22 +431,16 @@ pub async fn certificate(portal: &Portal<'_>, team: &str, ask: &Asker) -> Result
             }
             options.push("取消".into());
             let message = if another {
-                "Your Apple ID has no room for another development certificate, and its BariStore certificate is \
-                 not this device's: BariStore on another device (or before a reset) signs with it. Revoking it \
-                 stops the apps signed with it there. To use BariStore on both devices, export the certificate \
-                 on that device (Options › Apple ID › Certificates › Export) and import it here.".to_string()
+                "此 Apple ID 的开发证书已达上限，现有 BariStore 证书属于另一台设备或重置前的安装。吊销会使那里的应用无法打开。若要两台设备共用 BariStore，请在原设备的“选项 > Apple ID > 证书 > 导出”导出证书，再在此处导入。".to_string()
             } else {
-                format!("Your Apple ID already has {} development certificates, the most Apple allows. Revoke one so \
-                         BariStore can make its own? Apps signed with it stop opening until they are installed \
-                         again.", certs.len())
+                format!("此 Apple ID 已有 {} 张开发证书，达到 Apple 上限。是否吊销一张以供 BariStore 创建证书？使用被吊销证书签名的应用将无法打开，需重新安装。", certs.len())
             };
-            let pick = ask("No room for a certificate".into(), message, options).await;
+            let pick = ask("开发证书已达上限".into(), message, options).await;
             if pick.as_deref() == Some(IMPORT_INSTEAD) {
-                return Err("Nothing was revoked. On the other device: Options › Apple ID › Certificates › Export. \
-                            Here: Options › Apple ID › Certificates › Import, then try again.".into());
+                return Err("未吊销任何证书。请在另一台设备的“选项 > Apple ID > 证书 > 导出”导出，再在此设备的“选项 > Apple ID > 证书 > 导入”导入后重试。".into());
             }
             let Some(index) = pick.and_then(|p| labels.iter().position(|l| *l == p)) else {
-                return Err("Cancelled: no certificate was revoked.".into());
+                return Err("已取消，未吊销证书。".into());
             };
             logf!("install: revoking certificate {} ({})", certs[index].serial, certs[index].name);
             portal.revoke(team, &certs[index].serial).await.map_err(|e| e.to_string())?;
@@ -502,7 +493,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         *shared = Some(asked?);
     }
     let mut ipa = read?;
-    let shared = shared.as_mut().ok_or("no answer from Apple")?;
+    let shared = shared.as_mut().ok_or("Apple 未响应")?;
     logf!("install: read in {:.1} s", started.elapsed().as_secs_f64());
     if opts.remove_extensions {
         let n = ipa.drop_extensions()?;
@@ -511,7 +502,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     let main = ipa.main_app()?;
     let main_profile = combined_profile(&main);
     if !opts.icon.is_empty() {
-        let picture = crate::icons::custom_icon(&opts.icon).ok_or("The icon you chose is gone: choose it again.")?;
+        let picture = crate::icons::custom_icon(&opts.icon).ok_or("所选图标已不存在，请重新选择。")?;
         tokio::task::block_in_place(|| bundle::replace_icon(&mut ipa, &main, &picture))?;
     }
     let bundles = ipa.bundles()?;
@@ -553,10 +544,9 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
                 status(format!("正在为 {} 注册 App ID", b.name));
                 let added = portal.add_app_id(team, new_id, &b.name).await
                     .map_err(|e| if e.code == 9401 || e.message.contains("maximum") {
-                        format!("Apple has no App ID left for {} ({e}). Turning on Remove extensions needs fewer.", b.name)
+                        format!("Apple 无法为 {} 分配 App ID（{e}）。开启“移除扩展”可减少所需名额。", b.name)
                     } else if ctx.reuse.pick.is_some() && b.dir == main.dir {
-                        format!("Apple refused the App ID {new_id} ({e}). An App ID belongs to one developer \
-                                 everywhere: choose another.")
+                        format!("Apple 拒绝注册 App ID {new_id}（{e}）。同一个 App ID 只能属于一个开发者，请换一个标识。")
                     } else { e.to_string() })?;
                 logf!("install: new App ID {} for {}", added.identifier, b.name);
                 shared.app_ids.push(added.clone());
@@ -612,7 +602,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
             expires = expires.min(secs);
         }
         let mut entitlements = p.get("Entitlements").and_then(Value::as_dictionary).cloned()
-            .ok_or("the profile has no entitlements")?;
+            .ok_or("描述文件不含签名权限")?;
         if main_profile { require_combined_group(&entitlements, group.as_deref())?; }
         if b.dir == main.dir {
             increased_memory = entitlements.get(INCREASED_MEMORY).and_then(Value::as_boolean) == Some(true);
@@ -646,7 +636,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
         break;
     }
     if chain.is_empty() {
-        return Err("the certificate Apple issued chains to an Apple CA BariStore does not know".into());
+        return Err("Apple 签发的证书使用了 BariStore 尚不支持的证书链".into());
     }
     let add_files = alt_certificate(&bundles, &main, &cert, ctx.udid, &mut info_edits)?;
     let cert_serial_of_plan = cert.serial.clone();
@@ -731,11 +721,11 @@ pub async fn refresh_profiles(portal: &Portal<'_>, team: &str, session: &Session
     // Which App IDs each app needs, or why it cannot be refreshed this way.
     let plans: Vec<Result<Vec<&AppId>, String>> = entries.iter().map(|e| {
         if !signed_with(e, cert, team) {
-            return Err("it is signed with another certificate".into());
+            return Err("此应用使用另一张证书签名".into());
         }
         let ids = profile_identifiers(e);
         ids.into_iter().map(|id| existing.iter().find(|a| a.identifier == *id)
-            .ok_or(format!("its App ID {id} expired and is registered again"))).collect()
+            .ok_or(format!("其 App ID {id} 已过期，需重新注册"))).collect()
     }).collect();
     let mut wanted: Vec<&AppId> = plans.iter().flatten().flatten().copied().collect();
     wanted.sort_by(|a, b| a.id.cmp(&b.id));
@@ -743,7 +733,7 @@ pub async fn refresh_profiles(portal: &Portal<'_>, team: &str, session: &Session
     if wanted.is_empty() {
         return plans.into_iter().map(|p| p.map(|_| Refreshed { expires: 0, cert_serial: cert.serial.clone() })).collect();
     }
-    status(format!("Getting {} new profile{}", wanted.len(), if wanted.len() == 1 { "" } else { "s" }));
+    status(format!("正在获取 {} 份新描述文件", wanted.len()));
     let cert_der = cert.der.as_slice();
     let fetched = futures_util::future::join_all(wanted.iter().map(|app| async move {
         let profile = portal.profile(team, app).await.map_err(|e| e.to_string())?;
@@ -755,7 +745,7 @@ pub async fn refresh_profiles(portal: &Portal<'_>, team: &str, session: &Session
         let lists_cert = p.get("DeveloperCertificates").and_then(Value::as_array).into_iter().flatten()
             .any(|c| c.as_data() == Some(cert_der));
         if !lists_cert {
-            return Err("the new profile does not list the app's certificate".to_string());
+            return Err("新的描述文件未包含应用使用的签名证书".to_string());
         }
         let expires = match p.get("ExpirationDate") {
             Some(Value::Date(d)) => std::time::SystemTime::from(*d).duration_since(std::time::UNIX_EPOCH)

@@ -31,14 +31,14 @@ impl ServiceConn {
         s.send(&checkin).await?;
         let first = s.recv().await?;
         if first.get("Request").and_then(Value::as_string) != Some("RSDCheckin") {
-            return Err(format!("unexpected RSDCheckin answer: {first:?}"));
+            return Err(format!("设备的 RSDCheckin 响应异常：{first:?}"));
         }
         let second = s.recv().await?;
         if let Some(e) = second.get("Error") {
-            return Err(format!("the device refused {}: {e:?}", names[0]));
+            return Err(format!("设备拒绝了 {}：{e:?}", names[0]));
         }
         if second.get("Request").and_then(Value::as_string) != Some("StartService") {
-            return Err(format!("unexpected StartService answer: {second:?}"));
+            return Err(format!("设备的 StartService 响应异常：{second:?}"));
         }
         Ok(s)
     }
@@ -55,13 +55,13 @@ impl ServiceConn {
         let head = self.conn.read_exact(4).await.map_err(io)?;
         let len = u32::from_be_bytes(head.try_into().unwrap()) as usize;
         if len == 0 || len > 64 << 20 {
-            return Err(format!("bad plist length {len}"));
+            return Err(format!("plist 长度无效：{len}"));
         }
         let body = self.conn.read_exact(len).await.map_err(io)?;
         plist::from_bytes::<Value>(&body)
             .map_err(|e| e.to_string())?
             .into_dictionary()
-            .ok_or_else(|| "service answered with a non-dictionary".into())
+            .ok_or_else(|| "设备服务返回的数据不是字典".into())
     }
 
     pub async fn request(&mut self, value: &Dictionary) -> Result<Dictionary, String> {
@@ -134,12 +134,12 @@ impl Afc {
         self.s.conn.write_all(&out).await.map_err(io)?;
         let head = self.s.conn.read_exact(40).await.map_err(io)?;
         if &head[..8] != AFC_MAGIC {
-            return Err("bad AFC reply".into());
+            return Err("AFC 文件服务响应无效".into());
         }
         let entire = u64::from_le_bytes(head[8..16].try_into().unwrap());
         let rop = u64::from_le_bytes(head[32..40].try_into().unwrap());
         if !(40..=(64 << 20)).contains(&entire) {
-            return Err(format!("bad AFC length {entire}"));
+            return Err(format!("AFC 数据长度无效：{entire}"));
         }
         let body = if entire > 40 { self.s.conn.read_exact((entire - 40) as usize).await.map_err(io)? } else { Vec::new() };
         match rop {
@@ -151,7 +151,7 @@ impl Afc {
                 Ok(Vec::new())
             }
             OP_DATA | OP_OPEN_RESULT => Ok(body),
-            other => Err(format!("unexpected AFC reply 0x{other:X}")),
+            other => Err(format!("AFC 文件服务返回了异常响应 0x{other:X}")),
         }
     }
 
@@ -187,7 +187,7 @@ impl Afc {
         let mut payload = mode.to_le_bytes().to_vec();
         payload.extend_from_slice(&Self::path(path));
         let body = self.op(OP_OPEN, &payload, &[]).await?;
-        body.get(..8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "AFC open without handle".into())
+        body.get(..8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "AFC 打开文件后未返回句柄".into())
     }
 
     async fn fclose(&mut self, handle: u64) -> Result<(), String> {
@@ -270,7 +270,7 @@ pub async fn install(session: &Session, ipa: &std::path::Path, progress: &mut (d
             let reply = s.recv().await?;
             if let Some(e) = reply.get("Error") {
                 let detail = reply.get("ErrorDescription").and_then(Value::as_string).unwrap_or("");
-                return Err(format!("install failed: {} {detail}", e.as_string().unwrap_or("error")));
+                return Err(format!("安装失败：{} {detail}", e.as_string().unwrap_or("error")));
             }
             let status = reply.get("Status").and_then(Value::as_string).unwrap_or("");
             if status == "Complete" {
@@ -295,7 +295,7 @@ pub async fn uninstall(session: &Session, bundle_id: &str) -> Result<(), String>
     loop {
         let reply = s.recv().await?;
         if let Some(e) = reply.get("Error") {
-            return Err(format!("uninstall failed: {e:?}"));
+            return Err(format!("卸载失败：{e:?}"));
         }
         if reply.get("Status").and_then(Value::as_string) == Some("Complete") {
             return Ok(());
@@ -315,7 +315,7 @@ pub async fn install_profile(session: &Session, profile: &[u8]) -> Result<(), St
     ])).await?;
     match reply.get("Status").and_then(Value::as_unsigned_integer) {
         Some(0) => Ok(()),
-        status => Err(format!("the device refused the profile (status {status:?})")),
+        status => Err(format!("设备拒绝了描述文件（状态 {status:?}）")),
     }
 }
 
@@ -339,7 +339,7 @@ pub async fn installed_apps(session: &Session) -> Result<Vec<Dictionary>, String
             apps.extend(list.iter().filter_map(|v| v.as_dictionary().cloned()));
         }
         if let Some(e) = reply.get("Error") {
-            return Err(format!("listing apps failed: {e:?}"));
+            return Err(format!("获取应用列表失败：{e:?}"));
         }
         if reply.get("Status").and_then(Value::as_string) == Some("Complete") {
             return Ok(apps);
@@ -357,7 +357,7 @@ pub async fn app_container(session: &Session, bundle_id: &str, documents_only: b
         ("Identifier", Value::String(bundle_id.into())),
     ])).await?;
     if let Some(e) = reply.get("Error") {
-        return Err(format!("cannot open the container of {bundle_id}: {e:?}"));
+        return Err(format!("无法打开 {bundle_id} 的数据容器：{e:?}"));
     }
     Ok(Afc::from_service(s))
 }
