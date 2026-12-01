@@ -101,9 +101,10 @@ impl App {
         let mut recovery_hint = None;
         if !saved.is_empty() && selected.is_none_or(|id| id.eq_ignore_ascii_case(&saved)) {
             self.step("正在验证已保存的 Apple 登录");
-            match self.apple().await {
+            match self.apple_session().await {
                 Ok(account) => return Ok(account),
-                Err(error) => recovery_hint = Some(error),
+                Err(error) if error.needs_sign_in() => recovery_hint = Some(error),
+                Err(error) => return Err(format!("本次无法验证已保存的 Apple 登录（{error}）。登录资料已保留，请稍后重试。")),
             }
         }
         let email = match (selected, &recovery_hint) {

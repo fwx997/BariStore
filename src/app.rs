@@ -389,25 +389,22 @@ impl App {
     // --- Apple ----------------------------------------------------------
 
     pub async fn apple(&self) -> Result<Arc<(gsa::GrandSlam, gsa::Account)>, String> {
+        self.apple_session().await.map_err(|error| {
+            logf!("apple: saved session unusable: {error}");
+            format!("无法验证已保存的 Apple 登录会话（{error}）。请重试，或前往“选项”重新登录。")
+        })
+    }
+
+    async fn apple_session(&self) -> Result<Arc<(gsa::GrandSlam, gsa::Account)>, gsa::ResumeError> {
         let mut guard = self.apple.lock().await;
         if let Some(a) = guard.as_ref() {
             if a.1.token_fresh() {
                 return Ok(a.clone());
             }
         }
-        match gsa::resume().await {
-            Ok(pair) => {
-                let pair = Arc::new(pair);
-                *guard = Some(pair.clone());
-                Ok(pair)
-            }
-            // A network failure must not sign anyone out: the page keeps the
-            // account and says what failed.
-            Err(e) => {
-                logf!("apple: saved session unusable: {e}");
-                Err(format!("Apple 未接受已保存的登录会话（{e}）。请重试，或前往“选项”重新登录。"))
-            }
-        }
+        let pair = Arc::new(gsa::resume().await?);
+        *guard = Some(pair.clone());
+        Ok(pair)
     }
 
     pub async fn login(&self, email: String, password: String) -> Result<String, String> {

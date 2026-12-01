@@ -154,7 +154,7 @@ pub async fn endpoint() -> Result<(String, u16), OpenError> {
             return Err(OpenError::NoVpn(NO_ROUTE.into()));
         }
     }
-    Err(OpenError::Failed("LocalDevVPN 已连接，但设备未响应。请重启设备后重试。".into()))
+    Err(OpenError::NoVpn("LocalDevVPN 已连接，但设备未响应。请检查网络与开发者模式后重试。".into()))
 }
 
 pub struct Tunnel {

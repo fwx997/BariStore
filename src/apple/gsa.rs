@@ -67,6 +67,37 @@ impl std::fmt::Display for LoginError {
     }
 }
 
+#[derive(Debug)]
+pub enum ResumeError {
+    Missing,
+    Connection(String),
+    Token(LoginError),
+}
+
+impl ResumeError {
+    pub fn needs_sign_in(&self) -> bool {
+        match self {
+            Self::Missing | Self::Token(LoginError::IdentityRefused(_)) => true,
+            Self::Token(LoginError::WrongPassword(reason)) => !reason.starts_with("-22406 "),
+            Self::Token(LoginError::Other(reason)) => {
+                let lower = reason.to_ascii_lowercase();
+                ["session has expired", "token has expired", "invalid token"].into_iter().any(|text| lower.contains(text))
+            }
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for ResumeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => f.write_str("没有可用的 Apple 登录会话。"),
+            Self::Connection(reason) => f.write_str(reason),
+            Self::Token(error) => write!(f, "{error}"),
+        }
+    }
+}
+
 fn other(e: impl std::fmt::Display) -> LoginError {
     LoginError::Other(e.to_string())
 }
@@ -224,6 +255,7 @@ pub struct Account {
     pub last_name: String,
     pub xcode_token: String,
     pub xcode_expiry_ms: u64,
+    route: Option<Route>,
 }
 
 impl Account {
@@ -239,23 +271,35 @@ impl Account {
         d.insert("lastName".into(), s(&self.last_name));
         d.insert("xcodeToken".into(), s(&self.xcode_token));
         d.insert("xcodeExpiry".into(), Value::Integer(self.xcode_expiry_ms.into()));
-        state::write_private(&state::path("account.plist"), &crate::pairing::record::plist_xml(&d))
+        if let Some(route) = &self.route {
+            d.insert("anisetteServer".into(), s(&route.server));
+            d.insert("anisetteClaim".into(), s(route.claim.name()));
+        }
+        state::write_private(&state::path("account.plist"), &crate::pairing::record::plist_xml(&d))?;
+        if let Some(route) = &self.route { route.save(); }
+        Ok(())
     }
 
     pub fn load() -> Option<Account> {
         let d = plist::from_file::<_, Value>(state::path("account.plist")).ok()?.into_dictionary()?;
         let s = |k: &str| d.get(k).and_then(Value::as_string).unwrap_or("").to_string();
         let b = |k: &str| d.get(k).and_then(Value::as_data).map(<[u8]>::to_vec).unwrap_or_default();
+        let server = s("anisetteServer");
+        let route = (!server.is_empty()).then(|| Route {
+            server, claim: Claim::from_name(&s("anisetteClaim")).unwrap_or(Claim::Advertised),
+        });
         Some(Account {
             email: s("email"), adsid: s("adsid"), idms_token: s("GsIdmsToken"), session_key: b("sk"),
             c: b("c"), first_name: s("firstName"), last_name: s("lastName"), xcode_token: s("xcodeToken"),
             xcode_expiry_ms: d.get("xcodeExpiry").and_then(Value::as_unsigned_integer).unwrap_or(0),
+            route,
         }).filter(|a| !a.email.is_empty())
     }
 
     pub fn token_fresh(&self) -> bool {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        self.xcode_expiry_ms > now.as_millis() as u64 + 10 * 60 * 1000
+        !self.xcode_token.is_empty() && !self.adsid.is_empty()
+            && self.xcode_expiry_ms > now.as_millis() as u64 + 10 * 60 * 1000
     }
 }
 
@@ -541,8 +585,11 @@ pub async fn app_token(gs: &GrandSlam, account: &mut Account) -> Result<(), Logi
                                 Payload { msg: &sealed[19..], aad: &sealed[..3] })
         .map_err(|_| other("无法解密应用令牌"))?;
     let token = bare_plist(&opened).ok_or_else(|| other("应用令牌不是有效 plist"))?;
-    if token.get("status-code").and_then(Value::as_signed_integer) != Some(200) {
-        return Err(other(format!("应用令牌被拒绝：{token:?}")));
+    match token.get("status-code").and_then(Value::as_signed_integer) {
+        Some(200) => {},
+        Some(401) => return Err(other("Apple 已拒绝旧登录令牌 (invalid token)")),
+        Some(code) => return Err(other(format!("Apple 未能更新登录令牌（{code}）"))),
+        None => return Err(other("Apple 未返回登录令牌状态")),
     }
     let entry = token.get("t").and_then(Value::as_dictionary).and_then(|t| t.get(app))
         .and_then(Value::as_dictionary).ok_or_else(|| other("Apple 未返回 Xcode 令牌"))?;
@@ -569,7 +616,7 @@ async fn login_on(gs: &GrandSlam, email: &str, password: &str, ask: &CodeAsker) 
     let b = |k: &str| spd.get(k).and_then(Value::as_data).map(<[u8]>::to_vec).unwrap_or_default();
     let mut account = Account {
         email: email.to_string(), adsid: s("adsid"), idms_token: s("GsIdmsToken"), session_key: b("sk"),
-        c: b("c"), first_name: s("fn"), last_name: s("ln"), xcode_token: String::new(), xcode_expiry_ms: 0,
+        c: b("c"), first_name: s("fn"), last_name: s("ln"), xcode_token: String::new(), xcode_expiry_ms: 0, route: None,
     };
     app_token(gs, &mut account).await?;
     Ok(account)
@@ -584,7 +631,8 @@ pub struct Route {
 
 impl Route {
     fn save(&self) {
-        let _ = std::fs::write(state::path("anisette-server"), format!("{}\n{}", self.server, self.claim.name()));
+        let contents = format!("{}\n{}", self.server, self.claim.name());
+        let _ = state::write_private(&state::path("anisette-server"), contents.as_bytes());
     }
 
     fn saved() -> Option<Route> {
@@ -647,8 +695,8 @@ pub async fn login(email: &str, password: &str, ask: &CodeAsker, status: &(dyn F
                    else { format!("正在登录 Apple（第 {attempts} 次尝试）") });
             logf!("gsa: trying {host} as {} ({})", claim.name(), gs.info.client_info);
             match login_on(&gs, &email, password, ask).await {
-                Ok(account) => {
-                    Route { server: server.clone(), claim }.save();
+                Ok(mut account) => {
+                    account.route = Some(Route { server: server.clone(), claim });
                     return Ok((gs, account));
                 }
                 Err(LoginError::ServiceRefused(why)) => {
@@ -680,15 +728,18 @@ pub async fn login(email: &str, password: &str, ask: &CodeAsker, status: &(dyn F
 /// Reuses the saved session: refreshes the Xcode token without a password,
 /// through the server and claim that signed in (the token belongs to that
 /// anisette identity).
-pub async fn resume() -> Result<(GrandSlam, Account), String> {
-    let mut account = Account::load().ok_or("尚未登录 Apple ID")?;
-    let route = Route::saved().unwrap_or_else(|| Route {
+pub async fn resume() -> Result<(GrandSlam, Account), ResumeError> {
+    let mut account = Account::load().ok_or(ResumeError::Missing)?;
+    if !account.token_fresh() && (account.adsid.is_empty() || account.idms_token.is_empty() || account.session_key.is_empty()) {
+        return Err(ResumeError::Missing);
+    }
+    let route = account.route.clone().or_else(Route::saved).unwrap_or_else(|| Route {
         server: anisette::chosen().unwrap_or_else(|| SERVERS[0].into()), claim: Claim::Advertised,
     });
-    let advertised = Anisette::advertised(&http_client(), &route.server).await?;
-    let gs = GrandSlam::connect(&route.server, &advertised, route.claim).await?;
+    let advertised = Anisette::advertised(&http_client(), &route.server).await.map_err(ResumeError::Connection)?;
+    let gs = GrandSlam::connect(&route.server, &advertised, route.claim).await.map_err(ResumeError::Connection)?;
     if !account.token_fresh() {
-        app_token(&gs, &mut account).await.map_err(|e| e.to_string())?;
+        app_token(&gs, &mut account).await.map_err(ResumeError::Token)?;
         let _ = account.save();
     }
     Ok((gs, account))
@@ -751,6 +802,16 @@ pub async fn probe(server: &str, claim: Claim) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompts_for_login_only_after_a_saved_session_is_missing_or_rejected() {
+        assert!(ResumeError::Missing.needs_sign_in());
+        assert!(ResumeError::Token(other("Your session has expired.")).needs_sign_in());
+        assert!(ResumeError::Token(other("Invalid token")).needs_sign_in());
+        assert!(!ResumeError::Connection("request timed out".into()).needs_sign_in());
+        assert!(!ResumeError::Token(LoginError::Stop("HTTP 429".into())).needs_sign_in());
+        assert!(!ResumeError::Token(LoginError::WrongPassword("-22406 Retry later".into())).needs_sign_in());
+    }
 
     /// The number to text and Apple's own words, from the JSON answers of
     /// /auth and /auth/verify/phone (bodies as xtool #424 and iloader #814
