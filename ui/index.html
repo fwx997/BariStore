@@ -562,7 +562,7 @@ function idChoices(app) {
   let other = null;
   if (mine && !copies.some((i) => i.bundle_id === own)) {
     if (!mine.app) out.push({ id: own, title: "使用原 App ID", note: own + until(mine), hint: "复用之前为该应用创建的 App ID。" });
-    else if (!mine.note.startsWith("used by")) out.push({ id: own, replace: true, title: `覆盖 ${mine.app}`, note: own,
+    else if (!mine.note.startsWith("由 ")) out.push({ id: own, replace: true, title: `覆盖 ${mine.app}`, note: own,
       hint: `${mine.app} 已使用原 App ID 安装，覆盖更新会保留数据。` });
     else other = { id: own, title: "使用原 App ID", note: own,
       warn: `该标识目前由 ${mine.app} 使用，继续安装会替换它。` };

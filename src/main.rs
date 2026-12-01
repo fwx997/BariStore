@@ -84,7 +84,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             let on_line = std::sync::atomic::AtomicBool::new(false);
             let show = |step: String| {
                 use std::io::Write;
-                let progress = step.starts_with("Downloading");
+                let progress = step.starts_with("正在下载");
                 let back = on_line.swap(progress, std::sync::atomic::Ordering::SeqCst);
                 let mut out = std::io::stdout();
                 let _ = match (back, progress) {

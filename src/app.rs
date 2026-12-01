@@ -1531,7 +1531,7 @@ fn label_app_ids(ids: &[portal::AppId], apps: &[(String, String)], installed: &[
             Some((bundle, name)) => {
                 let note = match app_id_name(bundle).filter(|_| reused(bundle, name)) {
                     Some(parent) => format!("创建于 {parent} App ID 下"),
-                    None => "extension".into(),
+                    None => "扩展".into(),
                 };
                 (name.clone(), note, name.clone())
             }
@@ -1691,7 +1691,7 @@ mod tests {
         assert_eq!(row(0), ("AltStore", "由 Husk 使用", "Husk"));
         assert_eq!(row(1), ("Husk", "创建于 AltStore App ID 下", "Husk"));
         assert_eq!(row(2), ("LiveContainer", "", "LiveContainer"));
-        assert_eq!(row(3), ("LiveContainer", "extension", "LiveContainer"));
+        assert_eq!(row(3), ("LiveContainer", "扩展", "LiveContainer"));
         assert_eq!(row(4), ("SideStore", "", ""));
         assert_eq!(row(5), ("AltWidget", "位于 SideStore 下", ""));
     }
