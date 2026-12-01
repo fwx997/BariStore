@@ -237,6 +237,8 @@ pub struct Context<'a> {
     pub udid: &'a str,
     pub device_name: &'a str,
     pub session: Option<&'a Session>,
+    /// Recovery must retain the host and extension identities of this package.
+    pub preserve_identifiers: bool,
     pub ask: &'a Asker,
     pub reuse: Reuse,
     /// On a refresh: the app's identifier and its bundles' identifiers.
@@ -316,6 +318,9 @@ async fn fit_app_ids(ctx: &Context<'_>, apps: &[&bundle::Bundle], main: &bundle:
     let wants_extensions = ctx.reuse.extensions && apps.len() > 1;
     if missing(ids) <= left && !wants_extensions {
         return Ok(());
+    }
+    if ctx.preserve_identifiers {
+        return Err(format!("三合一需要 {} 个新 App ID，目前剩余 {left} 个。请等待已有 App ID 到期后重试；安装标识保持不变。", missing(ids)));
     }
     status("正在查找可复用的 App ID".into());
     let in_use = |id: &str| shared.on_device.iter().any(|d| id == d || id.starts_with(&format!("{d}.")));

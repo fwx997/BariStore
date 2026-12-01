@@ -4,11 +4,14 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlparse
 import zipfile
 
 
@@ -62,10 +65,40 @@ def web_run(cli, env):
             time.sleep(.05)
         api(url, "seen")
         assert proc.wait(timeout=8) != 0
+        with socket.socket() as probe:
+            assert probe.connect_ex(("127.0.0.1", urlparse(url).port)) != 0
     finally:
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=5)
+
+
+def terminal_interrupt(cli, env):
+    proc = subprocess.Popen([*cli, "--terminal"], env=env, text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        # Reading a whole choice line proves the process reached the prompt.
+        for line in proc.stdout:
+            if "蜂窝安装（测试）" in line:
+                break
+        else:
+            raise AssertionError("terminal did not reach network choice")
+        time.sleep(.2)
+        proc.send_signal(signal.SIGINT)
+        assert proc.wait(timeout=5) != 0, "Ctrl-C must cancel the installation"
+        assert "已取消安装" in proc.stderr.read()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        proc.stdin.close()
+
+
+def managed_update(binary, env):
+    env = {**env, "BARISTORE_MANAGED_RECOVERY": "1"}
+    result = subprocess.run(["qemu-aarch64", binary, "update"], env=env, text=True,
+                            capture_output=True, timeout=5)
+    assert result.returncode and "本地 ZIP 更新 BariStore" in result.stderr
 
 
 def main():
@@ -78,6 +111,8 @@ def main():
         cli = ["qemu-aarch64", binary, "--home", str(base / ".siboot"), "--ipa", str(ipa)]
         subprocess.run([*cli, "--check-package"], env=env, check=True, timeout=10)
         web_run(cli, env)
+        terminal_interrupt(cli, env)
+        managed_update(binary, env)
         repeat = subprocess.run([*cli, "--terminal"], env=env, input="q\n", text=True, capture_output=True, timeout=10)
         assert repeat.returncode and "已取消安装" in repeat.stderr and "另一个 BariStore" not in repeat.stderr
         invalid = base/"wrong.ipa"
@@ -85,7 +120,7 @@ def main():
         bad = subprocess.run([*cli[:4], "--ipa", str(invalid), "--check-package"], env=env, capture_output=True, timeout=10)
         assert bad.returncode
         subprocess.run(["qemu-aarch64",binary,"refresh"],env=env,check=True,timeout=10)
-        print("ARM64 recovery package, web choice, cancel, exclusion, retry and empty refresh verified")
+        print("ARM64 package, web choice, cancellation, Ctrl-C, released port, exclusion, retry, managed update and empty refresh verified")
 
 
 if __name__ == "__main__":

@@ -180,7 +180,7 @@ impl App {
     /// Shows a question on the page and waits for the answer (None: cancelled).
     pub async fn ask(&self, kind: &str, title: &str, message: &str, options: &[&str]) -> Option<String> {
         if crate::recovery::terminal() {
-            return tokio::task::block_in_place(|| crate::recovery::ask_terminal(kind, title, message, options));
+            return crate::recovery::ask_terminal(kind, title, message, options).await;
         }
         let (tx, rx) = oneshot::channel();
         {
@@ -735,7 +735,7 @@ impl App {
         let previous = (!entry.bundle_id.is_empty()).then(|| (entry.bundle_id.clone(), entry.ids.clone()));
         let ctx = install::Context {
             gs: &job.apple.0, account: &job.apple.1, team: &job.team, udid: &job.udid, device_name: &job.device_name,
-            session: Some(&job.session), ask: ask.as_ref(), reuse,
+            session: Some(&job.session), preserve_identifiers: false, ask: ask.as_ref(), reuse,
             previous: previous.as_ref().map(|(id, ids)| (id.as_str(), ids)),
         };
         let (app, app2) = (self.clone(), self.clone());

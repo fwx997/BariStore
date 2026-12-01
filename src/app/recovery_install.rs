@@ -167,7 +167,7 @@ impl App {
         let previous = install::installed().into_iter().find(|i| i.bundle_id == host_id && i.original_id == "com.kdt.livecontainer");
         let ctx = install::Context {
             gs: &apple.0, account: &apple.1, team: &team, udid: &device.udid, device_name: &device.name,
-            session: None, ask: ask.as_ref(), reuse: install::Reuse { pick: Some(host_id.clone()), extensions: false },
+            session: None, preserve_identifiers: true, ask: ask.as_ref(), reuse: install::Reuse { pick: Some(host_id.clone()), extensions: false },
             previous: previous.as_ref().map(|e| (e.bundle_id.as_str(), &e.ids)),
         };
         let status = |s: String| self.step(s);
@@ -195,6 +195,9 @@ impl App {
     async fn recovery_stages(&self, args: &Args, package: &Package, cellular: bool) -> Result<(), String> {
         self.step("检查本机配对及开发者模式");
         self.prepare_pairing(args).await?;
+        // Pairing has its own keep-alive. Retain one for every later network
+        // switch, Apple login, signing, installation and configuration handoff.
+        let _keep = crate::minis::KeepAlive::speech();
         let session = self.verified_device().await?;
         let name = session.properties.get("DeviceName").and_then(Value::as_string).unwrap_or("iPhone / iPad").to_string();
         let device = Device { udid: session.udid.clone(), name, installed: install::device_ids(&session).await? };

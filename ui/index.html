@@ -284,8 +284,8 @@ function timeLeft(expires) {
   const ms = expires * 1000 - Date.now();
   if (ms <= 0) return { text: "已过期", cls: "bad" };
   const hours = Math.floor(ms / 3600000), days = Math.floor(hours / 24), rest = hours % 24;
-  const text = days && rest ? `${plural(days, "day")}, ${plural(rest, "hour")} left`
-    : days ? `${plural(days, "day")} left` : hours ? `${plural(hours, "hour")} left` : "剩余不足一小时";
+  const text = days && rest ? `剩余 ${days} 天 ${rest} 小时`
+    : days ? `剩余 ${days} 天` : hours ? `剩余 ${hours} 小时` : "剩余不足一小时";
   return { text, cls: days < 1 ? "bad" : days < 3 ? "warn" : "good" };
 }
 function dateText(unix, year) {
@@ -354,11 +354,11 @@ function setupView() {
     <header class="top"><img src="logo.svg" alt=""><div><div style="font-weight:700;font-size:20px">BariStore</div><div class="muted small">设置此设备</div></div></header>
     <div class="card pad"><ol class="steps">
       ${li(1, "Wi-Fi 与 LocalDevVPN", s1)}
-      ${li(2, `Pair this device`, s2)}
+      ${li(2, `配对此设备`, s2)}
       ${li(3, "Apple 账号", s3)}
       ${li(4, "完成", `<button class="btn" onclick="act('settings',{settings:{setup_done:true}})">打开商店</button>`)}
     </ol></div>
-    ${paired ? `<div class="small muted" style="text-align:center">Paired with ${esc(st.device_name || "this device")}</div>` : ""}
+    ${paired ? `<div class="small muted" style="text-align:center">已与 ${esc(st.device_name || "此设备")} 配对</div>` : ""}
     <button class="link bad" style="text-align:center" onclick="ask({title:'重新开始设置？', message:'将清除配对、Apple 登录状态和相关设置，重新设置本机。已安装的应用会保留。', ok:'重新设置', danger:true, run:reset})">重新设置</button>
   </div>`;
 }
@@ -492,7 +492,7 @@ async function addSource(url) {
   loadCatalog();
 }
 function removeSource(url, name) {
-  ask({ title: `Remove ${name}?`, message: "此来源的应用将从精选中移除，已安装的应用会保留。", ok: "移除", danger: true,
+  ask({ title: `移除 ${name}？`, message: "此来源的应用将从精选中移除，已安装的应用会保留。", ok: "移除", danger: true,
     run: async () => { await act("source_remove", { url }); loadCatalog(); openSheet({ kind: "sources" }); } });
 }
 
@@ -553,24 +553,24 @@ async function loadIpaInfo() {
 function idChoices(app) {
   const team = S.setup.team, ids = S.app_ids, list = ids?.list || [];
   const own = app.bundle_id.endsWith("." + team) ? app.bundle_id : app.bundle_id + "." + team;
-  const until = (a) => a?.expires ? " · until " + dateText(a.expires) : "";
+  const until = (a) => a?.expires ? " · 有效期至 " + dateText(a.expires) : "";
   const copies = (S.installed || []).filter((i) => i.original_id === app.bundle_id);
-  const out = copies.map((i) => ({ id: i.bundle_id, replace: true, title: `Replace ${i.name} ${i.version || ""}`.trim(),
+  const out = copies.map((i) => ({ id: i.bundle_id, replace: true, title: `覆盖 ${i.name} ${i.version || ""}`.trim(),
     note: i.bundle_id, hint: "由 BariStore 安装。覆盖更新保留应用数据和 App ID。" }));
   const mine = list.find((a) => a.identifier === own);
   let other = null;
   if (mine && !copies.some((i) => i.bundle_id === own)) {
     if (!mine.app) out.push({ id: own, title: "使用原 App ID", note: own + until(mine), hint: "复用之前为该应用创建的 App ID。" });
-    else if (!mine.note.startsWith("used by")) out.push({ id: own, replace: true, title: `Replace ${mine.app}`, note: own,
-      hint: `${mine.app} is on this device under its own App ID. It is updated in place: its data stays.` });
+    else if (!mine.note.startsWith("used by")) out.push({ id: own, replace: true, title: `覆盖 ${mine.app}`, note: own,
+      hint: `${mine.app} 已使用原 App ID 安装，覆盖更新会保留数据。` });
     else other = { id: own, title: "使用原 App ID", note: own,
-      warn: `${mine.app} is installed under it now: installing replaces ${mine.app}.` };
+      warn: `该标识目前由 ${mine.app} 使用，继续安装会替换它。` };
   }
-  if (!mine || mine.app) out.push({ id: "", title: "新建 App ID", note: ids?.list && ids.free ? `${ids.left} of ${ids.max} left` : "" });
+  if (!mine || mine.app) out.push({ id: "", title: "新建 App ID", note: ids?.list && ids.free ? `剩余 ${ids.left} / ${ids.max}` : "" });
   if (other) out.push(other);
   for (const a of list) {
     if (!a.app && a.identifier !== own && !copies.some((i) => i.bundle_id === a.identifier)) {
-      out.push({ id: a.identifier, reused: true, title: `Reuse ${a.name}`, note: a.identifier + until(a) });
+      out.push({ id: a.identifier, reused: true, title: `复用 ${a.name}`, note: a.identifier + until(a) });
     }
   }
   out.push({ id: "custom", custom: true, title: "自定义 App ID", note: "输入自定义标识，例如 com.example.app" });
@@ -584,8 +584,8 @@ function customId(typed) {
 }
 function customIdNote() {
   const full = customId(opts.custom_id);
-  return full ? `Installs as ${full}: an App ID belongs to one developer everywhere, so your team is added.`
-    : "Letters, digits, '-' and dots, such as com.example.app.";
+  return full ? `将使用 ${full} 安装。App ID 全局唯一，因此会附加你的团队标识。`
+    : "可使用字母、数字、连字符和点，例如 com.example.app。";
 }
 /** The choice picked: the one tapped, else the first. */
 function idChoice(app) {
@@ -600,10 +600,10 @@ function extensionsToo(choice) {
   const known = ipaInfo?.state === "ok";
   const need = known ? (opts.remove_extensions ? ipaInfo.extensions - ipaInfo.removable : ipaInfo.extensions) : null;
   if (need === 0) return { ok: false, hidden: true };
-  if (ipaInfo?.state === "loading") return { ok: false, note: "Counting the app's extensions…" };
-  const under = `${freeUnder} free App ID${freeUnder === 1 ? "" : "s"} under the chosen one`;
-  if (!known) return { ok: freeUnder > 0, note: `BariStore could not count the app's extensions before downloading it; ${under}.` };
-  return { ok: freeUnder >= need, note: `The app has ${plural(need, "extension")}; ${under}.${freeUnder >= need ? "" : " Too few: they get new App IDs."}` };
+  if (ipaInfo?.state === "loading") return { ok: false, note: "正在统计应用扩展…" };
+  const under = `所选标识下有 ${freeUnder} 个可用 App ID`;
+  if (!known) return { ok: freeUnder > 0, note: `下载前无法确定扩展数量；${under}。` };
+  return { ok: freeUnder >= need, note: `该应用有 ${need} 个扩展；${under}。${freeUnder >= need ? "" : "数量不足，需要新建 App ID。"}` };
 }
 /** Options and the App ID choice, the same for store apps and added IPAs (`app`: bundle_id, name). */
 function installOptionsHtml(app) {
@@ -620,12 +620,12 @@ function installOptionsHtml(app) {
   const appIds = !S.setup.signed_in ? "" : `${choices.map(choice).join("")}
        ${!ids || !ids.list ? `<div class="muted small" style="margin-top:6px">${appIdsError ? esc(appIdsError) : "正在载入 App ID…"}</div>`
          : choices.some((c) => c.reused) ? "" : `<div class="muted small" style="margin-top:6px">暂无可复用的已删除应用的 App ID。</div>`}
-       ${ext && !ext.hidden ? `<div class="card" style="margin-top:8px">${toggleRow("opt:reuse_extensions", "包含应用扩展", `Extensions take free App IDs under the chosen one instead of new ones. ${esc(ext.note)}`, opts.reuse_extensions && ext.ok, !ext.ok)}</div>` : ""}`;
+       ${ext && !ext.hidden ? `<div class="card" style="margin-top:8px">${toggleRow("opt:reuse_extensions", "包含应用扩展", `扩展复用所选标识下的可用 App ID。${esc(ext.note)}`, opts.reuse_extensions && ext.ok, !ext.ok)}</div>` : ""}`;
   const shown = opts.icon ? { name: app.name, icon_url: opts.icon_url } : app;
   return `<h2>选项</h2>
     <div class="card">
-      ${toggleRow("opt:remove_extensions", "移除扩展", `${freeTeam() ? "Uses fewer App IDs (a free Apple ID has 10). " : ""}Widgets and share sheets of this app stop working.`, opts.remove_extensions)}
-      ${toggleRow("opt:increased_memory", "提高内存上限", `More memory for emulators and LiveContainer, where the device supports it.`, opts.increased_memory)}
+      ${toggleRow("opt:remove_extensions", "移除扩展", `${freeTeam() ? "减少 App ID 用量，免费账号最多可用 10 个。" : ""}应用的小组件和分享扩展将无法使用。`, opts.remove_extensions)}
+      ${toggleRow("opt:increased_memory", "提高内存上限", `在设备支持时，为模拟器和 LiveContainer 提供更高的内存上限。`, opts.increased_memory)}
       <div class="row">${iconHtml(shown)}<div class="grow"><div>应用图标</div>
         <div class="muted small">${opts.icon ? "自选图片" : "The app's own"}</div></div>
         ${opts.icon ? `<button class="pill quiet" onclick="opts.icon='';opts.icon_url='';renderSheet()">重置</button>` : ""}
@@ -699,7 +699,7 @@ function detailSheet() {
     title: "",
     head: `${iconHtml(a, true)}<div class="grow"><div style="font-size:20px;font-weight:700" class="ell">${esc(a.name)}</div>
       <div class="muted small ell">${esc(a.developer)}</div>
-      ${installed ? `<div class="chips"><span class="chip good">Installed ${esc(installed.version)}</span></div>` : ""}</div>`,
+      ${installed ? `<div class="chips"><span class="chip good">已安装 ${esc(installed.version)}</span></div>` : ""}</div>`,
     body: `${a.subtitle ? `<p>${esc(a.subtitle)}</p>` : ""}
       ${(a.screenshots || []).length ? `<div class="shots">${a.screenshots.map((u) => `<div class="pic loading">${pic(shotUrl(u, 1100), true)}</div>`).join("")}</div>` : ""}
       <h2>${a.versions.length > 1 ? "选择版本" : "版本"}</h2>${versions}
@@ -800,13 +800,13 @@ function uploadSheet() {
   const pct = sheet.size ? Math.min(100, Math.floor(sheet.sent * 100 / sheet.size)) : 0;
   const secs = (Date.now() - sheet.started) / 1000;
   const left = sheet.sent && secs > 2 ? Math.ceil((sheet.size - sheet.sent) / (sheet.sent / secs)) : 0;
-  const eta = left > 3 ? ` · about ${left < 90 ? left + " s" : Math.round(left / 60) + " min"} left` : "";
+  const eta = left > 3 ? ` · 预计还需 ${left < 90 ? left + " 秒" : Math.round(left / 60) + " 分钟"}` : "";
   return {
     title: "正在添加 IPA",
     body: `<p class="ell" style="font-weight:600">${esc(sheet.name)}</p>
       ${sheet.reading ? `<div class="bar indet"><i></i></div><p class="muted small">文件已收到，正在读取应用…</p>`
         : `<div class="bar"><i style="width:${pct}%"></i></div>
-           <p class="muted small">${sheet.sent ? `${mb(sheet.sent)} of ${mb(sheet.size)} MB${eta}` : `Sending ${mb(sheet.size)} MB to BariStore…`}</p>`}`,
+           <p class="muted small">${sheet.sent ? `${mb(sheet.sent)} / ${mb(sheet.size)} MB${eta}` : `正在向 BariStore 传输 ${mb(sheet.size)} MB…`}</p>`}`,
     foot: `<button class="btn secondary" onclick="cancelUpload()">取消</button>`,
   };
 }
@@ -863,11 +863,11 @@ function updatesSheet() {
       <div class="ell muted small">${(u.from || "").length + u.to.length > 22 ? esc(u.to) : `${esc(u.from || "?")} → ${esc(u.to)}`}</div></div>
       <button class="pill" data-id="${esc(u.bundle_id)}" data-name="${esc(u.name)}" onclick="closeSheet();act('update_app',{bundle_id:this.dataset.id,name:this.dataset.name})">更新</button></div>`).join("");
   const self = S.self_update ? `<div class="row"><img src="logo.svg" alt="" width="56" height="56" style="border-radius:14px">
-      <div class="grow"><div style="font-weight:600">BariStore</div><div class="muted small">A newer build is out (${esc(S.version)} now)</div></div>
+      <div class="grow"><div style="font-weight:600">BariStore</div><div class="muted small">有新版本（当前 ${esc(S.version)}）</div></div>
       <button class="pill" onclick="closeSheet();act('update')">更新</button></div>` : "";
   const body = sheet.checking ? `<div class="empty">正在检查应用源…<div class="bar indet"><i></i></div></div>`
     : rows || self ? `<div class="card">${rows}${self}</div>`
-    : `<div class="card"><div class="empty">No updates found.${sheet.error ? `<div class="note">${esc(sheet.error)}</div>` : ""}</div></div>`;
+    : `<div class="card"><div class="empty">未发现更新。${sheet.error ? `<div class="note">${esc(sheet.error)}</div>` : ""}</div></div>`;
   return {
     title: "更新",
     body: `${body}<p class="small muted">每个应用按自己的来源和渠道更新，可在「我的应用 → ••• → 测试版更新」中设置。</p>`,
@@ -893,9 +893,9 @@ function appIdsHtml() {
   const rows = ids.list.slice().sort((a, b) => a.expires - b.expires).map((a) => `<div class="row"><div class="grow">
       <div class="ell">${esc(a.title || a.name)}${a.note ? `<span class="tag">${esc(a.note)}</span>` : ""}</div><div class="ell muted small">${esc(a.identifier)}</div></div>
       <div class="small muted" style="text-align:right">${a.app ? "" : '<div class="note" style="margin:0">未安装在本机</div>'}${a.expires ? "until " + esc(dateText(a.expires)) : ""}</div></div>`).join("");
-  return `<h2>App IDs ${ids.free ? `<span class="muted small" style="font-weight:400">${ids.left} of ${ids.max} left</span>` : ""}</h2>
+  return `<h2>App ID ${ids.free ? `<span class="muted small" style="font-weight:400">${ids.left} of ${ids.max} left</span>` : ""}</h2>
     <div class="card">${rows || '<div class="empty">暂无 App ID。</div>'}</div>
-    <div class="small muted" style="text-align:center">Each app and each of its extensions needs one.${ids.free ? " They free up 7 days after they were made." : ""}</div>`;
+    <div class="small muted" style="text-align:center">每个应用及其每个扩展都占用一个 App ID。${ids.free ? "创建后 7 天释放。" : ""}</div>`;
 }
 function appMenuSheet(id) {
   const i = (S.installed || []).find((x) => x.bundle_id === id) || { name: id, bundle_id: id, options: {}, ids: {} };
@@ -943,9 +943,9 @@ function appMenuSheet(id) {
 function changeApp(id, change, what) {
   const i = (S.installed || []).find((x) => x.bundle_id === id);
   if (!i) return;
-  ask({ title: i.ipa ? `Sign ${i.name} again?` : `Keep for ${i.name}'s next update?`,
-    message: i.ipa ? `${i.name} is signed and installed again with ${what}. Its data and App IDs stay.`
-      : `iOS reads this from the app's signature, so ${i.name} must be signed again for it, and BariStore no longer has its IPA. It gets ${what} with its next update; Install again on its page applies it now.`,
+  ask({ title: i.ipa ? `重新签名 ${i.name}？` : `在 ${i.name} 下次更新时应用？`,
+    message: i.ipa ? `将为 ${i.name} 应用“${what}”并重新签名安装，保留数据和 App ID。`
+      : `此项需要重新签名才能生效。BariStore 已没有 ${i.name} 的 IPA，将在下次更新时应用“${what}”；也可进入应用详情，选择重新安装。`,
     ok: i.ipa ? "重新签名" : "保留", run: async () => {
       const r = await act("app_options", { bundle_id: id, name: i.name, ...change });
       if (!r.ok || r.message !== "started") toast(r.message);
@@ -953,14 +953,14 @@ function changeApp(id, change, what) {
 }
 function turnOnMemory(id) { changeApp(id, { increased_memory: true }, "提高内存上限"); }
 function changeIcon(id) {
-  pickIcon((r) => changeApp(id, { icon: r.icon }, "the new icon"));
+  pickIcon((r) => changeApp(id, { icon: r.icon }, "新图标"));
 }
 async function setChannel(id, channel) {
   const r = await act("set_channel", { bundle_id: id, channel });
   if (!r.ok) toast(r.message);
 }
 function deleteApp(id, name) {
-  ask({ title: `Delete ${name}?`, message: `It is removed from this device with its data.`, ok: "删除", danger: true,
+  ask({ title: `删除 ${name}？`, message: `将从此设备删除应用及其数据。`, ok: "删除", danger: true,
     run: () => act("delete", { bundle_id: id, name }) });
 }
 
@@ -981,7 +981,7 @@ function optionsView() {
       : `<div class="row"><div class="grow muted">尚未登录。</div><button class="pill" onclick="act('settings',{settings:{setup_done:false}})">登录</button></div>${anisette}`}</div>
     <h2>配对</h2>
     <div class="card"><div class="row"><div class="grow"><div>${st.paired ? "已配对" : "尚未配对"}</div>
-      <div class="muted small">${esc(st.device_name || "")}${st.devmode === false ? " · Developer Mode off" : ""}</div></div></div>
+      <div class="muted small">${esc(st.device_name || "")}${st.devmode === false ? " · 开发者模式未开启" : ""}</div></div></div>
       ${st.paired ? `<div class="row"><button class="link" onclick="exportPairing()">导出配对文件</button></div>` : ""}
       <div class="row"><button class="link" onclick="act('pair')">重新配对</button></div></div>
     <h2>安装选项</h2>
@@ -996,8 +996,8 @@ function optionsView() {
       <div class="row"><div class="grow">BariStore</div><div class="muted">${esc(S.version)}</div></div>
       <div class="row"><button class="link" onclick="act('update')">更新 BariStore</button></div>
       <div class="row"><button class="link" onclick="showLog()">日志</button></div>
-      <div class="row"><button class="link" onclick="confirmClearCache()">Clear cache${mbText(cacheBytes)}</button></div>
-      <div class="row"><button class="link bad" onclick="confirmClearIpas()">Clear stored IPAs${mbText(ipaBytes)}</button></div>
+      <div class="row"><button class="link" onclick="confirmClearCache()">清理缓存${mbText(cacheBytes)}</button></div>
+      <div class="row"><button class="link bad" onclick="confirmClearIpas()">清理已保存的 IPA${mbText(ipaBytes)}</button></div>
       <div class="row"><button class="link bad" onclick="ask({title:'重置 BariStore？', message:'将清除登录状态、配对、来源、设置和应用列表，重新设置 BariStore。已安装的应用会保留。', ok:'重置', danger:true, run:reset})">重置 BariStore</button></div>
       <div class="row"><button class="link bad" onclick="quit()">退出 BariStore</button></div>
     </div>
@@ -1071,7 +1071,7 @@ async function addAnisette(anyway) {
   const url = ($("#anisette")?.value || sheet.adding || "").trim();
   sheet.adding = url; sheet.error = "";
   if (!/^https?:\/\/[^\s\/]+/i.test(url)) {
-    sheet.http = false; sheet.error = "Enter the server's address, starting with https://"; sheet.errorAt = "add"; renderSheet(); return;
+    sheet.http = false; sheet.error = "请输入以 https:// 开头的服务器地址。"; sheet.errorAt = "add"; renderSheet(); return;
   }
   if (/^http:\/\//i.test(url) && !anyway) { sheet.http = true; renderSheet(); return; }
   sheet.http = false; sheet.busy = "add"; renderSheet();
@@ -1106,7 +1106,7 @@ function shareFile(f) {
   a.href = URL.createObjectURL(file); a.download = f.name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  toast("This browser has no share sheet here: " + f.name + " was offered as a download.");
+  toast("当前浏览器不支持分享，已提供 " + f.name + " 的下载。");
 }
 async function openCertificates() {
   openSheet({ kind: "certs", list: null, error: "" });
@@ -1117,7 +1117,7 @@ async function openCertificates() {
 }
 function certsSheet() {
   const rows = (sheet.list || []).map((c) => `<div class="row"><div class="grow"><div class="ell">${esc(c.name)}</div>
-      <div class="muted small">${c.expires ? "until " + esc(dateText(c.expires, true)) : ""}${c.current ? `${c.expires ? " · " : ""}BariStore signs with it` : ""}</div></div>
+      <div class="muted small">${c.expires ? "有效期至 " + esc(dateText(c.expires, true)) : ""}${c.current ? `${c.expires ? " · " : ""}BariStore 正在使用` : ""}</div></div>
       <button class="pill quiet" data-serial="${esc(c.serial)}" data-name="${esc(c.name)}" onclick="revokeCert(this.dataset.serial, this.dataset.name)">撤销</button></div>`).join("");
   return {
     title: "证书",
@@ -1157,12 +1157,12 @@ function p12Sheet() {
 }
 function importP12() {
   const password = $("#p12pass").value.trim(), base64 = sheet.base64;
-  if (!password) { toast("Enter the file's password."); return; }
+  if (!password) { toast("请输入文件密码。"); return; }
   closeSheet();
   act("import_certificate", { base64, password });
 }
 function revokeCert(serial, name) {
-  ask({ title: `Revoke ${name}?`, message: "用它签名的应用需要重新安装才能打开。", ok: "撤销", danger: true,
+  ask({ title: `撤销 ${name}？`, message: "用它签名的应用需要重新安装才能打开。", ok: "撤销", danger: true,
     run: async () => { await act("revoke_certificate", { serial }); } });
 }
 async function reset() { await act("reset"); tab = "featured"; sheet = null; render(); toast("已重置 BariStore。"); }
@@ -1186,7 +1186,7 @@ function confirmClearCache() {
     ok: "清理缓存", run: () => clearFiles("clear_cache") });
 }
 function confirmClearIpas() {
-  ask({ title: "清理已保存的 IPA？", message: "Deletes the IPA BariStore keeps for each installed app. The apps stay, but without their IPA: Increased Memory Limit or a new icon waits for the next update, a new certificate downloads the app again, and an IPA you added must be added again.",
+  ask({ title: "清理已保存的 IPA？", message: "将删除为已安装应用保存的 IPA。应用会保留，但提高内存上限和更换图标需等待下次更新；更换证书时需重新下载，手动添加的 IPA 也需重新选择。",
     ok: "清理已保存的 IPA", danger: true, run: () => clearFiles("clear_ipas") });
 }
 async function showLog(checks) {
@@ -1363,7 +1363,7 @@ function stopped(on) {
   el.style.alignItems = "center";
   el.innerHTML = `<div class="card pad" style="max-width:340px;margin:16px;text-align:center">
     <img src="logo.svg" alt="" width="56"><h2 style="margin:10px 0 6px">${long ? "BariStore 已停止" : "正在重新连接…"}</h2>
-    <p class="muted small">${long ? "Type <b>baristore</b> in Minis's terminal to start it again. This page then works again by itself."
+    <p class="muted small">${long ? "请在 Open Minis 终端输入 <b>baristore</b> 重新启动，页面会自动恢复。"
       : "BariStore 正在重新启动。"}</p>
     ${long ? '<button class="btn" onclick="location.reload()">重试</button>' : '<div class="bar indet"><i></i></div>'}</div>`;
 }

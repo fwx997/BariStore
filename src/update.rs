@@ -7,6 +7,10 @@ use std::path::PathBuf;
 
 const BASE: &str = "https://github.com/fwx997/BariStore/releases/latest/download";
 
+fn managed_recovery() -> bool {
+    std::env::var_os("BARISTORE_MANAGED_RECOVERY").is_some()
+}
+
 pub enum Outcome {
     UpToDate,
     /// The version the new binary reports.
@@ -39,11 +43,15 @@ fn is_current(exe: &std::path::Path, want: &str) -> bool {
 
 /// Whether a build other than this one is published.
 pub async fn newer_available() -> Result<bool, String> {
+    if managed_recovery() { return Ok(false); }
     let want = published(&crate::store::client()).await?;
     Ok(!is_current(&executable()?, &want))
 }
 
 pub async fn download_and_replace(progress: &(dyn Fn(String) + Send + Sync)) -> Result<Outcome, String> {
+    if managed_recovery() {
+        return Err("请通过三合一云端安装命令或最新的本地 ZIP 更新 BariStore。".into());
+    }
     let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(600)).build()
         .map_err(|e| e.to_string())?;
     progress("Checking for a newer build".into());

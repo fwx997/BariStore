@@ -129,9 +129,9 @@ impl Drop for Echo {
     fn drop(&mut self) { unsafe { libc::tcsetattr(self.0, libc::TCSANOW, &self.1); } }
 }
 
-fn read_line(secret: bool) -> Option<String> {
+fn hide_echo(secret: bool) -> Option<Option<Echo>> {
     let input = io::stdin();
-    let _echo = if secret && input.is_terminal() {
+    let echo = if secret && input.is_terminal() {
         let fd = input.as_raw_fd();
         let mut term = std::mem::MaybeUninit::<libc::termios>::uninit();
         if unsafe { libc::tcgetattr(fd, term.as_mut_ptr()) } != 0 { return None; }
@@ -141,20 +141,34 @@ fn read_line(secret: bool) -> Option<String> {
         if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &changed) } != 0 { return None; }
         Some(Echo(fd, saved))
     } else { None };
+    Some(echo)
+}
+
+fn read_line() -> Option<String> {
     let mut line = String::new();
-    let read = input.read_line(&mut line).ok()?;
-    if secret { println!(); }
+    let read = io::stdin().read_line(&mut line).ok()?;
     (read > 0).then(|| line.trim_end_matches(['\r', '\n']).to_string())
 }
 
-pub fn ask_terminal(kind: &str, title: &str, msg: &str, choices: &[&str]) -> Option<String> {
+async fn read_answer(secret: bool) -> Option<String> {
+    // Keep terminal restoration on the async task, so Ctrl-C restores echo even
+    // while the input thread is waiting. Detached input cannot hold Tokio open.
+    let _echo = hide_echo(secret)?;
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || { let _ = send.send(read_line()); });
+    let answer = receive.await.ok().flatten();
+    if secret { println!(); }
+    answer
+}
+
+pub async fn ask_terminal(kind: &str, title: &str, msg: &str, choices: &[&str]) -> Option<String> {
     println!("\n{title}\n{msg}");
-    if kind != "choice" { return read_line(matches!(kind, "password" | "code")); }
+    if kind != "choice" { return read_answer(matches!(kind, "password" | "code")).await; }
     for (i, choice) in choices.iter().enumerate() { println!("  {}. {choice}", i + 1); }
     loop {
         print!("请输入编号，输入 q 退出：");
         io::stdout().flush().ok()?;
-        let answer = read_line(false)?;
+        let answer = read_answer(false).await?;
         if answer.trim().eq_ignore_ascii_case("q") { return None; }
         if let Some(i) = answer.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)) {
             if let Some(value) = choices.get(i) { return Some((*value).into()); }
@@ -172,7 +186,7 @@ async fn show_page(app: &App) -> Result<(), String> {
     println!("BariStore 安装页已就绪。回车重新打开，输入 q 并回车可退出。");
     if io::stdin().is_terminal() {
         std::thread::spawn(move || {
-            while let Some(line) = read_line(false) {
+            while let Some(line) = read_line() {
                 if line.trim().eq_ignore_ascii_case("q") { STOP.notify_one(); break; }
                 if line.trim().is_empty() { minis::open(&url); }
             }
