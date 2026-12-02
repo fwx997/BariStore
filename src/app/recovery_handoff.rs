@@ -1,5 +1,5 @@
 //! Seed only the freshly signed host and its two embedded apps.
-use plist::{Dictionary, Value};
+use plist::Dictionary;
 use rsa::pkcs8::EncodePrivateKey;
 use sha2::{Digest, Sha256};
 
@@ -42,32 +42,20 @@ async fn preferences(afc: &mut Afc, path: &str) -> Result<Dictionary, String> {
     plist::from_bytes(&bytes).map_err(|_| "无法读取已有偏好，已保留原文件。".into())
 }
 
-fn store_settings(prefs: &mut Dictionary, cert: &DevCert, server: &str) {
-    let seeded = prefs.get("LCCombinedBootstrapSeeded").and_then(Value::as_boolean) == Some(true);
-    let rotated = prefs.get("LCCombinedBootstrapLastCertificateSerial").and_then(Value::as_string) != Some(&cert.serial);
-    if !seeded || rotated { prefs.insert("LCCombinedBootstrapPending".into(), true.into()); }
-    prefs.insert("LCCombinedBootstrapSeeded".into(), true.into());
-    prefs.insert("LCCombinedBootstrapLastCertificateSerial".into(), cert.serial.clone().into());
-    if prefs.get("LCCombinedBootstrapPending").and_then(Value::as_boolean) == Some(true) {
-        prefs.insert("LCCombinedBootstrapCertificateSerial".into(), cert.serial.clone().into());
-        prefs.insert("LCCombinedBootstrapCertificatePassword".into(), cert.machine_id.clone().into());
-    } else {
-        prefs.remove("LCCombinedBootstrapCertificateSerial");
-        prefs.remove("LCCombinedBootstrapCertificatePassword");
+fn store_handoff(host_id: &str, cert: &DevCert, server: &str) -> Result<Dictionary, String> {
+    if host_id.is_empty() || cert.serial.is_empty() {
+        return Err("缺少宿主标识或签名证书信息，无法交接 SideStore。".into());
     }
-    prefs.insert("isPairingReset".into(), false.into());
-    prefs.insert("activePairingProtocol".into(), "rppairing".into());
-    if !prefs.contains_key("tunnelOverridePeerIp") {
-        prefs.insert("tunnelOverridePeerIp".into(), crate::device::session::LOOPBACK.into());
-    }
-    if !server.is_empty() && !prefs.contains_key("menuAnisetteURL") {
-        prefs.insert("menuAnisetteURL".into(), server.into());
-        prefs.insert("useOnDeviceAnisette".into(), false.into());
-        prefs.insert("disableAnisetteRotation".into(), true.into());
-    }
+    Ok(Dictionary::from_iter([
+        ("format".into(), 1u64.into()),
+        ("hostBundleIdentifier".into(), host_id.into()),
+        ("certificateSerial".into(), cert.serial.clone().into()),
+        ("certificatePassword".into(), cert.machine_id.clone().into()),
+        ("anisetteServerURL".into(), server.into()),
+    ]))
 }
 
-async fn give_store(afc: &mut Afc, raw: &[u8], pairing: &PairingRecord, cert: &DevCert, server: &str) -> Result<(), String> {
+async fn give_store(afc: &mut Afc, raw: &[u8], pairing: &PairingRecord, host_id: &str, cert: &DevCert, server: &str) -> Result<(), String> {
     let docs = format!("{STORE}/Documents");
     put(afc, &format!("{docs}/PairingFile_RemoteRP.plist"), &pairing.to_remote_only_xml()).await?;
     put(afc, &format!("{docs}/ALTPairingFile.mobiledevicepairing"), raw).await?;
@@ -76,10 +64,11 @@ async fn give_store(afc: &mut Afc, raw: &[u8], pairing: &PairingRecord, cert: &D
     if ["HostID","SystemBUID","EscrowBag","HostCertificate","DeviceCertificate"].iter().all(|k| lock.contains_key(*k)) {
         put(afc, &format!("{docs}/PairingFile_Lockdown.plist"), &record::plist_xml(&lock)).await?;
     }
-    let path = format!("{STORE}/Library/Preferences/com.SideStore.SideStore.plist");
-    let mut prefs = preferences(afc, &path).await?;
-    store_settings(&mut prefs, cert, server);
-    put(afc, &path, &record::plist_xml(&prefs)).await?;
+    // The running app owns its preferences, including cfprefsd's cached values.
+    // It imports this bounded handoff through UserDefaults at its next launch.
+    let path = format!("{docs}/LCCombinedBootstrap.plist");
+    let handoff = store_handoff(host_id, cert, server)?;
+    put(afc, &path, &record::plist_xml(&handoff)).await?;
     save_server(afc, &docs, server).await
 }
 
@@ -135,7 +124,7 @@ pub async fn complete(session: &Session, host_id: &str, package: &Package, cert:
     let record = PairingRecord::from_bytes(&raw).ok_or("配对记录已失效，请重新配对。")?;
     let raw = record.handoff_xml(&raw).ok_or("无法准备配对交接文件。")?;
     let mut afc = services::app_container(session, host_id, false).await?;
-    give_store(&mut afc, &raw, &record, cert, server).await?;
+    give_store(&mut afc, &raw, &record, host_id, cert, server).await?;
     give_installer(&mut afc, &raw, package, cert, email, server).await
 }
 
@@ -144,23 +133,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_install_preserves_custom_settings_and_completed_certificate_takeover() {
+    fn store_handoff_is_bound_to_the_installed_host_without_app_preferences() {
         let mut cert = DevCert { der: Vec::new(), key: rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 512).unwrap(),
                                  serial: "fixture-one".into(), machine_id: "fixture-password".into() };
-        let mut prefs = Dictionary::new();
-        store_settings(&mut prefs, &cert, "https://initial.example");
-        assert_eq!(prefs["LCCombinedBootstrapPending"].as_boolean(), Some(true));
-        prefs.remove("LCCombinedBootstrapPending");
-        prefs.insert("menuAnisetteURL".into(), "https://user.example".into());
-        prefs.insert("tunnelOverridePeerIp".into(), "10.0.0.9".into());
-        store_settings(&mut prefs, &cert, "https://new.example");
-        assert!(!prefs.contains_key("LCCombinedBootstrapPending"));
-        assert!(!prefs.contains_key("LCCombinedBootstrapCertificatePassword"));
-        assert_eq!(prefs["menuAnisetteURL"].as_string(), Some("https://user.example"));
-        assert_eq!(prefs["tunnelOverridePeerIp"].as_string(), Some("10.0.0.9"));
-        cert.serial = "fixture-two".into();
-        store_settings(&mut prefs, &cert, "https://new.example");
-        assert_eq!(prefs["LCCombinedBootstrapPending"].as_boolean(), Some(true));
-        assert_eq!(prefs["LCCombinedBootstrapCertificateSerial"].as_string(), Some("fixture-two"));
+        let fields = store_handoff("com.kdt.livecontainer.TEAM", &cert, "https://server.example").unwrap();
+        assert_eq!(fields.len(), 5);
+        assert_eq!(fields["format"].as_unsigned_integer(), Some(1));
+        assert_eq!(fields["hostBundleIdentifier"].as_string(), Some("com.kdt.livecontainer.TEAM"));
+        assert_eq!(fields["certificateSerial"].as_string(), Some("fixture-one"));
+        assert_eq!(fields["certificatePassword"].as_string(), Some("fixture-password"));
+        assert_eq!(fields["anisetteServerURL"].as_string(), Some("https://server.example"));
+
+        cert.machine_id.clear();
+        let optional = store_handoff("com.kdt.livecontainer.TEAM", &cert, "").unwrap();
+        assert_eq!(optional["certificatePassword"].as_string(), Some(""));
+        assert_eq!(optional["anisetteServerURL"].as_string(), Some(""));
+        assert!(store_handoff("", &cert, "https://server.example").is_err());
+        cert.serial.clear();
+        assert!(store_handoff("com.kdt.livecontainer.TEAM", &cert, "").is_err());
     }
 }

@@ -78,7 +78,9 @@ async function recoveryPage(browser) {
     await page.getByRole('button', { name: '改用短信验证码', exact: true }).click();
     assert(actions.some(action => action.id === 3 && action.value === 'sms'));
     await page.screenshot({ path: path.join(output, 'recovery-phone.png'), fullPage: true });
-    assert((await stop.boundingBox()).width < (await page.locator('section').first().boundingBox()).width / 2);
+    const phoneStop = await stop.boundingBox();
+    assert(phoneStop.width < (await page.locator('section').first().boundingBox()).width / 2);
+    assert(Math.abs(phoneStop.x + phoneStop.width / 2 - page.viewportSize().width / 2) <= 1, 'Exit must be centered on phone');
     await page.setViewportSize({ width: 820, height: 1180 });
     await page.emulateMedia({ colorScheme: 'dark' });
     model.question = null;
@@ -86,7 +88,9 @@ async function recoveryPage(browser) {
     await page.getByText('正在用已保存的证书签名', { exact: true }).waitFor();
     const style = await stop.evaluate(element => ({ color: getComputedStyle(element).color, height: element.offsetHeight }));
     assert.equal(style.color, 'rgb(255, 177, 186)');
-    assert(style.height >= 44 && (await stop.boundingBox()).width < 140);
+    const tabletStop = await stop.boundingBox();
+    assert(style.height >= 44 && tabletStop.width < 140);
+    assert(Math.abs(tabletStop.x + tabletStop.width / 2 - page.viewportSize().width / 2) <= 1, 'Exit must be centered on tablet');
     await page.screenshot({ path: path.join(output, 'recovery-ipad-dark.png'), fullPage: true });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     page.on('dialog', dialog => dialog.accept());
