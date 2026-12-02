@@ -46,13 +46,13 @@ fn store_handoff(host_id: &str, cert: &DevCert, server: &str) -> Result<Dictiona
     if host_id.is_empty() || cert.serial.is_empty() {
         return Err("缺少宿主标识或签名证书信息，无法交接 SideStore。".into());
     }
-    Ok(Dictionary::from_iter([
-        ("format".into(), 1u64.into()),
-        ("hostBundleIdentifier".into(), host_id.into()),
-        ("certificateSerial".into(), cert.serial.clone().into()),
-        ("certificatePassword".into(), cert.machine_id.clone().into()),
-        ("anisetteServerURL".into(), server.into()),
-    ]))
+    let mut handoff = Dictionary::new();
+    handoff.insert("format".into(), 1u64.into());
+    handoff.insert("hostBundleIdentifier".into(), host_id.into());
+    handoff.insert("certificateSerial".into(), cert.serial.clone().into());
+    handoff.insert("certificatePassword".into(), cert.machine_id.clone().into());
+    handoff.insert("anisetteServerURL".into(), server.into());
+    Ok(handoff)
 }
 
 async fn give_store(afc: &mut Afc, raw: &[u8], pairing: &PairingRecord, host_id: &str, cert: &DevCert, server: &str) -> Result<(), String> {
