@@ -632,7 +632,7 @@ pub mod tests {
         fat.extend_from_slice(&[0xCE, 0xFA, 0xED, 0xFE]);
         fat.resize(0x2000, 0);
         fat.extend_from_slice(&arm64);
-        let ent = Dictionary::from_iter([("get-task-allow", true.into())]);
+        let ent = Dictionary::from_iter([("get-task-allow", Value::Boolean(true))]);
         let target = Target { identifier: "com.fixture", entitlements: Some(&ent), info_plist: None, code_resources: None };
         let id = identity();
         let signed = sign_macho(&fat, &target, &id).unwrap();
