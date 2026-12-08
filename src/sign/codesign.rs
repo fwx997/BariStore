@@ -637,7 +637,7 @@ pub mod tests {
         let id = identity();
         let signed = sign_macho(&fat, &target, &id).unwrap();
         assert_eq!(u32::from_be_bytes(signed[4..8].try_into().unwrap()), 1);
-        assert_eq!(signed_entitlements(&signed), Some(ent));
+        assert_eq!(signed_entitlements(&signed).as_ref(), Some(&ent));
         for invalid in [&b"\xca\xfe\xba\xbe"[..], &b"\xcf\xfa\xed\xfe"[..], &[]] {
             assert!(sign_macho(invalid, &target, &id).is_err());
             assert!(signed_entitlements(invalid).is_none());
