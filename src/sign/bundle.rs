@@ -836,7 +836,9 @@ pub fn verify(ipa: &Ipa) -> Result<(), String> {
             }
         }
         if let (Some(want), Some(res)) = (slot(3), ipa.files.get(&format!("{}/_CodeSignature/CodeResources", b.dir))) {
-            if Sha256::digest(&res.data).as_slice() != want {
+            let actual = if res.raw.is_some() && res.data.is_empty() { res.digests().1.clone() }
+                else { Sha256::digest(&res.data).to_vec() };
+            if actual.as_slice() != want {
                 return Err(format!("{main}：CodeResources 签名校验不匹配"));
             }
         }
@@ -1053,9 +1055,11 @@ mod tests {
         assert_eq!(fixed["SinfReplicationPaths"].as_array().unwrap(), &[Value::String("SC_Info/A.sinf".into())]);
         let output = dir.join("out.ipa");
         ipa.write(&output).unwrap();
-        let reloaded = Ipa::read(&output, &|_, _| {}).unwrap();
+        let mut reloaded = Ipa::read(&output, &|_, _| {}).unwrap();
         verify(&reloaded).unwrap();
         assert!(!reloaded.files.contains_key("unrelated.txt"));
+        reloaded.files.get_mut("Payload/A.app/_CodeSignature/CodeResources").unwrap().data = b"tampered".to_vec();
+        assert!(verify(&reloaded).is_err());
         drop((ipa, reloaded));
         std::fs::remove_dir_all(dir).unwrap();
     }
