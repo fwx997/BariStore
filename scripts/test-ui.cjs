@@ -43,15 +43,36 @@ async function storePage(browser) {
     model.setup.signed_in = true;
     model.settings.setup_done = true;
     await page.evaluate(() => poll());
+    await page.locator('input.search').focus();
     await page.getByRole('button', { name: '选项', exact: true }).click();
     const heading = await page.locator('header.top h1').boundingBox();
     assert(heading.width > 100 && heading.height < 50, 'Chinese heading must stay on one line');
+    assert.equal(await page.locator('header.top h1').textContent(), '选项', 'A focused old search field must not keep the previous view');
     await page.getByRole('button', { name: '深色', exact: true }).click();
     assert(actions.some(action => action.action === 'settings' && action.settings.theme === 'dark'));
     await page.screenshot({ path: path.join(output, 'store-phone.png'), fullPage: true });
     await page.setViewportSize({ width: 820, height: 1180 });
     await page.evaluate(() => { switchTab('apps'); });
     assert(await page.evaluate(() => timeLeft(Date.now() / 1000 + 90000).text.startsWith('剩余')));
+    assert(await page.evaluate(() => { shown = BATCH * 9; switchTab('featured'); return shown === BATCH; }), 'Returning starts at the first catalog batch');
+    assert(await page.evaluate(() => {
+      const oldSet = window.setTimeout, oldClear = window.clearTimeout;
+      const waits = new Set(); let next = 1000;
+      window.setTimeout = () => { waits.add(++next); return next; };
+      window.clearTimeout = id => waits.delete(id);
+      try {
+        const img = { parentNode: { classList: { remove() {} } }, classList: { add() {} }, dataset: { src: 'fixture' } };
+        loadPic(img); img.onload(); return waits.size === 0;
+      } finally { window.setTimeout = oldSet; window.clearTimeout = oldClear; }
+    }), 'Completed pictures release their timeout and old view');
+    await page.evaluate(() => { $('#root').innerHTML = ''; window.dispatchEvent(new Event('pageshow')); });
+    assert(await page.locator('input.search').isVisible(), JSON.stringify({ reason: 'A resumed empty page must redraw even with identical state',
+      errors, page: await page.evaluate(() => ({ html: $('#root').innerHTML.slice(0, 100), state: !!S, tab, active: document.activeElement.tagName })) }));
+    const imported = page.waitForResponse(response => response.url().endsWith('/api/action')
+      && response.request().postDataJSON()?.action === 'import_certificate');
+    await page.evaluate(() => { openSheet({ kind: 'p12', name: 'fixture.p12', base64: 'fixture' }); importP12(); });
+    await imported;
+    assert(actions.some(action => action.action === 'import_certificate' && action.password === ''), 'Blank-password certificates reach the importer');
     await page.screenshot({ path: path.join(output, 'store-ipad.png'), fullPage: true });
     assert.deepEqual(errors, []);
   } finally { await page.close(); }

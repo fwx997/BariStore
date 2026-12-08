@@ -31,6 +31,14 @@ and `smoltcp` (0BSD, a TCP peer).
 
 ## Apple certificates (`assets/certs/`)
 
+The Open Minis maintenance branch also uses `isideload-p12-keystore`
+0.3.0-rc4 (Apache-2.0) and its RustCrypto dependencies to verify and read
+legacy PKCS#12 archives. The counts above describe the 2026-11-24 inventory.
+Synthetic import fixtures in `testdata/p12/` come from FrizzleM/SideInstaller;
+their source commit and hashes are recorded beside them. No user credentials
+are included. Behaviour ported from BariStore's a-Shell releases through
+`be000f8` is recorded in `docs/open-minis-upstream.md`.
+
 Apple Root CA, Apple Root CA - G3 and the Apple Worldwide Developer Relations
 intermediates G2-G6: Apple's public CA certificates. Each intermediate verifies
 against one of the two roots; Apple Root CA matches the fingerprint Apple

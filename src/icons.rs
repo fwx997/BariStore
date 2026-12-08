@@ -32,6 +32,27 @@ fn path(url: &str, size: u32) -> PathBuf {
 /// screenshot.
 static ICON_TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 static SHOT_TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static COOLING: std::sync::LazyLock<Mutex<HashMap<String, std::time::Instant>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn host_key(url: &str) -> String {
+    reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(|h| format!("host:{h}"))).unwrap_or_default()
+}
+
+fn cooling(url: &str) -> bool {
+    let now = std::time::Instant::now();
+    let mut table = COOLING.lock().unwrap_or_else(|e| e.into_inner());
+    table.retain(|_, until| *until > now);
+    table.contains_key(url) || table.contains_key(&host_key(url))
+}
+
+fn cool(key: String, seconds: u64) {
+    let now = std::time::Instant::now();
+    let mut table = COOLING.lock().unwrap_or_else(|e| e.into_inner());
+    table.retain(|_, until| *until > now);
+    if table.len() >= 2048 { table.clear(); }
+    table.insert(key, now + std::time::Duration::from_secs(seconds.clamp(1, 3600)));
+}
 
 /// A picture being made: who asks for it meanwhile waits for it instead of
 /// making it again (the page and the prefetch after a catalog refresh ask
@@ -231,7 +252,13 @@ async fn original(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> 
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("不是有效的网址".into());
     }
-    let resp = crate::store::get(http, url, "image/*").await?.error_for_status().map_err(|e| e.to_string())?;
+    let resp = crate::store::get(http, url, "image/*").await?;
+    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let seconds = resp.headers().get("retry-after").and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok()).unwrap_or(60);
+        cool(host_key(url), seconds);
+    }
+    let resp = resp.error_for_status().map_err(|e| e.to_string())?;
     Ok(resp.bytes().await.map_err(|e| crate::store::chain(&e))?.to_vec())
 }
 
@@ -251,10 +278,12 @@ pub async fn get(http: &reqwest::Client, url: &str, size: u32) -> Result<Vec<u8>
         let _turn = making.lock().await;
         match cached(url, size) {
             Some(bytes) => Ok(bytes),
+            None if cooling(url) => Err("图片暂时不可用".into()),
             None => make(http, url, size, &file).await,
         }
     };
     MAKING.lock().unwrap_or_else(|e| e.into_inner()).remove(&file);
+    if result.is_err() && !cooling(url) { cool(url.to_string(), 30); }
     result
 }
 
@@ -340,6 +369,19 @@ pub fn prune(keep: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_throttled_host_waits_but_other_hosts_are_unaffected() {
+        let host = "https://fixture-throttle.invalid/a.png";
+        cool(host_key(host), 60);
+        assert!(cooling("https://fixture-throttle.invalid/b.png"));
+        assert!(!cooling("https://fixture-other.invalid/b.png"));
+        cool("https://fixture-picture.invalid/a.png".into(), 30);
+        assert!(cooling("https://fixture-picture.invalid/a.png"));
+        assert!(!cooling("https://fixture-picture.invalid/b.png"));
+        COOLING.lock().unwrap().remove(&host_key(host));
+        COOLING.lock().unwrap().remove("https://fixture-picture.invalid/a.png");
+    }
 
     #[test]
     fn big_png_is_shrunk_and_small_one_kept() {

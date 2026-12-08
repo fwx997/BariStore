@@ -598,7 +598,7 @@ impl App {
             return Err("地址必须以 https:// 开头。".into());
         }
         let mut list = store::sources();
-        if !list.iter().any(|s| s.url == url) {
+        if !list.iter().any(|s| store::source_address(&s.url) == store::source_address(url)) {
             let name = store::default_name(url).unwrap_or(url).to_string();
             list.push(store::Source { url: url.into(), name, error: String::new() });
             store::save_sources(&list);
@@ -1251,11 +1251,21 @@ impl App {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD.decode(p12_base64.trim())
             .map_err(|_| "此文件不是 .p12 证书。".to_string())?;
-        let (cert, key) = crate::sign::p12::open(&bytes, password)?;
         let apple = self.apple().await?;
         let team = self.team()?;
+        let portal = portal::Portal { gs: &apple.0, account: &apple.1 };
+        let identity = crate::sign::p12::open_trying(&bytes, &[password, ""]);
+        let (cert, key) = match identity {
+            Ok(identity) => identity,
+            Err(original) => {
+                let certs = portal.certificates(&team.id).await.map_err(|e| e.to_string())?;
+                let passwords: Vec<&str> = certs.iter().flat_map(|c| ["machineId", "serialNumber", "serialNum"]
+                    .into_iter().filter_map(|k| c.get(k).and_then(plist::Value::as_string))).collect();
+                crate::sign::p12::open_trying(&bytes, &passwords).map_err(|_| original)?
+            }
+        };
         self.step("正在向 Apple 验证证书");
-        let serial = portal::Portal { gs: &apple.0, account: &apple.1 }.adopt(&team.id, &cert, &key).await
+        let serial = portal.adopt(&team.id, &cert, &key).await
             .map_err(|e| e.to_string())?;
         logf!("certificates: imported {serial}; BariStore signs with it now");
         Ok("BariStore 现在与原设备共用此签名证书，双方不会互相吊销证书。本设备上使用其他证书安装的应用将在下次续签时重新签名。".into())

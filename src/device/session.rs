@@ -108,10 +108,18 @@ async fn knock(host: &str, port: u16, answer: Duration) -> Knock {
     let mut frame = b"RPPairing".to_vec();
     frame.extend_from_slice(&(body.len() as u16).to_be_bytes());
     frame.extend_from_slice(&body);
-    let mut magic = [0u8; 9];
-    let answered = s.write_all(&frame).await.is_ok()
-        && matches!(tokio::time::timeout(answer, s.read_exact(&mut magic)).await, Ok(Ok(_)))
-        && &magic == b"RPPairing";
+    if s.local_addr().is_ok_and(|local| local.port() == port) { return Knock::Closed; }
+    let answered = tokio::time::timeout(answer, async {
+        s.write_all(&frame).await.ok()?;
+        let mut header = [0u8; 11];
+        s.read_exact(&mut header).await.ok()?;
+        if &header[..9] != b"RPPairing" { return None; }
+        let size = u16::from_be_bytes([header[9], header[10]]) as usize;
+        let mut body = vec![0; size];
+        s.read_exact(&mut body).await.ok()?;
+        let reply: Json = serde_json::from_slice(&body).ok()?;
+        reply.pointer("/message/plain/_0/response/_1/handshake/_0").is_some_and(Json::is_object).then_some(())
+    }).await.ok().flatten().is_some();
     if answered { Knock::Answered } else { Knock::Closed }
 }
 
@@ -284,5 +292,50 @@ impl Session {
     pub async fn connect(&self, names: &[&str]) -> Result<TcpConn, String> {
         let port = self.port(names)?;
         self.stack.connect(port).await
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn responder(mode: u8) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut header = [0u8; 11];
+            socket.read_exact(&mut header).await.unwrap();
+            let mut request = vec![0; u16::from_be_bytes([header[9], header[10]]) as usize];
+            socket.read_exact(&mut request).await.unwrap();
+            let body = match mode {
+                0 => request,
+                1 => serde_json::to_vec(&json!({"message":{"plain":{"_0":{"response":{"_1":{"handshake":{"_0":{"wireProtocolVersion":19}}}}}}}})).unwrap(),
+                _ => { tokio::time::sleep(Duration::from_millis(100)).await; return; }
+            };
+            let mut frame = b"RPPairing".to_vec();
+            frame.extend_from_slice(&(body.len() as u16).to_be_bytes());
+            frame.extend_from_slice(&body);
+            let _ = socket.write_all(&frame).await;
+        });
+        (port, task)
+    }
+
+    #[tokio::test]
+    async fn reflected_host_request_is_not_a_pairing_service() {
+        let (port, task) = responder(0).await;
+        assert!(knock("127.0.0.1", port, Duration::from_secs(1)).await == Knock::Closed);
+        task.await.unwrap();
+        let (port, task) = responder(1).await;
+        assert!(knock("127.0.0.1", port, Duration::from_secs(1)).await == Knock::Answered);
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn silent_handshake_respects_the_deadline() {
+        let (port, task) = responder(2).await;
+        assert!(knock("127.0.0.1", port, Duration::from_millis(20)).await == Knock::Closed);
+        task.await.unwrap();
     }
 }

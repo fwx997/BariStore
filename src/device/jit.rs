@@ -25,6 +25,8 @@ use crate::{logf, state};
 
 const DDI_BASE: &str =
     "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main/PersonalizedImages/Xcode_iOS_DDI_Cryptex";
+const DDI_MIRROR: &str =
+    "https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@main/PersonalizedImages/Xcode_iOS_DDI_Cryptex";
 const TSS_URL: &str = "http://gs.apple.com/TSS/controller?action=2";
 const CRYPTEXD: &str = "com.apple.security.cryptexd.remote";
 const APP_SERVICE: &str = "com.apple.coredevice.appservice";
@@ -110,8 +112,7 @@ pub async fn ddi_download_size() -> Result<u64, String> {
     let manifest_path = dir.join("BuildManifest.plist");
     let manifest_bytes = match std::fs::read(&manifest_path) {
         Ok(b) if !b.is_empty() => b,
-        _ => http.get(format!("{DDI_BASE}/BuildManifest.plist")).send().await.and_then(|r| r.error_for_status())
-            .map_err(|e| format!("磁盘映像错误：{e}"))?.bytes().await.map_err(|e| e.to_string())?.to_vec(),
+        _ => ddi_fetch(&http, &[DDI_BASE, DDI_MIRROR], "BuildManifest.plist").await?,
     };
     let manifest: Dictionary = plist::from_bytes(&manifest_bytes).map_err(|e| format!("BuildManifest: {e}"))?;
     let identity = cryptex_identity(&manifest)?;
@@ -122,10 +123,32 @@ pub async fn ddi_download_size() -> Result<u64, String> {
         if std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() > 0) {
             continue;
         }
-        total += http.head(format!("{DDI_BASE}/{name}")).send().await.ok()
-            .and_then(|r| r.content_length()).unwrap_or(0);
+        total += ddi_size(&http, &[DDI_BASE, DDI_MIRROR], name).await;
     }
     Ok(total)
+}
+
+async fn ddi_fetch(http: &reqwest::Client, bases: &[&str], name: &str) -> Result<Vec<u8>, String> {
+    let mut last = "映像内容为空".to_string();
+    for base in bases {
+        let response = http.get(format!("{base}/{name}")).timeout(Duration::from_secs(900))
+            .send().await.and_then(|r| r.error_for_status());
+        let response = match response { Ok(value) => value, Err(error) => { last = error.to_string(); continue; } };
+        match response.bytes().await {
+            Ok(bytes) if !bytes.is_empty() => return Ok(bytes.to_vec()),
+            Err(error) => last = error.to_string(),
+            _ => {}
+        }
+    }
+    Err(format!("下载磁盘映像失败：{last}"))
+}
+
+async fn ddi_size(http: &reqwest::Client, bases: &[&str], name: &str) -> u64 {
+    for base in bases {
+        let response = http.head(format!("{base}/{name}")).send().await.and_then(|r| r.error_for_status());
+        if let Some(size) = response.ok().and_then(|r| r.content_length()).filter(|s| *s > 0) { return size; }
+    }
+    0
 }
 
 /// Downloads (once, kept in ~/.baristore/ddi) the manifest and its payloads.
@@ -142,9 +165,7 @@ async fn ddi_files(progress: &(dyn Fn(String) + Send + Sync)) -> Result<(Diction
                     return Ok::<Vec<u8>, String>(bytes);
                 }
             }
-            let bytes = http.get(format!("{DDI_BASE}/{name}")).timeout(Duration::from_secs(900)).send().await
-                .and_then(|r| r.error_for_status()).map_err(|e| format!("下载磁盘映像失败：{e}"))?
-                .bytes().await.map_err(|e| format!("下载磁盘映像失败：{e}"))?.to_vec();
+            let bytes = ddi_fetch(&http, &[DDI_BASE, DDI_MIRROR], &name).await?;
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
             Ok(bytes)
         }
@@ -519,6 +540,29 @@ pub async fn enable(session: &Session, bundle_id: &str, name: &str, progress: &(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn disk_image_falls_back_on_504_and_rejects_empty_successes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for status in ["504 Gateway Timeout", "200 OK", "200 OK"] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let n = socket.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..n]);
+                let body = if request.contains("/good/") { "verified-fixture" } else { "" };
+                socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let bad = format!("http://{address}/bad");
+        let empty = format!("http://{address}/empty");
+        let good = format!("http://{address}/good");
+        let bytes = ddi_fetch(&reqwest::Client::new(), &[&bad, &empty, &good], "BuildManifest.plist").await.unwrap();
+        assert_eq!(bytes, b"verified-fixture");
+        server.await.unwrap();
+    }
 
     #[test]
     fn stop_reply_registers() {

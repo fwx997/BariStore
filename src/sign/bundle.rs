@@ -323,6 +323,7 @@ impl Ipa {
                     continue;
                 }
                 let name = f.name().to_string();
+                if !name.starts_with("Payload/") { continue; }
                 if name.split('/').any(|p| p == "..") || name.starts_with('/') {
                     return Err(format!("IPA 中包含无效路径：{name}"));
                 }
@@ -677,8 +678,13 @@ pub fn sign(ipa: &mut Ipa, plan: &Plan, progress: &mut dyn FnMut(usize, usize)) 
         ipa.put(path, data.clone(), 0o644);
     }
     let mut bundles = ipa.bundles()?;
+    let obsolete: Vec<String> = ipa.files.iter().filter(|(path, entry)| path.ends_with(".dylib")
+        && !entry.symlink && codesign::is_32bit(&entry.data)).map(|(path, _)| path.clone()).collect();
+    ipa.files.retain(|path, _| !obsolete.contains(path));
+    ipa.order.retain(|path| !obsolete.contains(path));
     // Identifier rewrites and Info.plist edits first: parents seal children.
     for b in bundles.iter_mut() {
+        drop_missing_sinf_paths(ipa, &b.dir)?;
         let mut info = b.info.clone();
         let mut changed = false;
         if let Some(s) = plan.bundles.get(&b.dir) {
@@ -754,9 +760,11 @@ pub fn sign(ipa: &mut Ipa, plan: &Plan, progress: &mut dyn FnMut(usize, usize)) 
         let sealed = parallel(&level, |b| {
             let resources = ipa.code_resources(&b.dir, &b.executable);
             let info = ipa.files.get(&format!("{}/Info.plist", b.dir)).map(|e| e.data.as_slice());
-            let target = Target { identifier: &b.id, entitlements: plan.bundles.get(&b.dir).map(|s| &s.entitlements),
-                                  info_plist: info, code_resources: Some(&resources) };
             let main = format!("{}/{}", b.dir, b.executable);
+            let own = codesign::signed_entitlements(&ipa.files[&main].data).unwrap_or_default();
+            let entitlements = plan.bundles.get(&b.dir).map(|s| with_keychain_groups(&s.entitlements, &own));
+            let target = Target { identifier: &b.id, entitlements: entitlements.as_ref(),
+                                  info_plist: info, code_resources: Some(&resources) };
             let signed = codesign::sign_macho(&ipa.files[&main].data, &target, &plan.identity)
                 .map_err(|e| format!("{main}: {e}"))?;
             Ok((b.dir.clone(), resources, main, signed))
@@ -773,6 +781,40 @@ pub fn sign(ipa: &mut Ipa, plan: &Plan, progress: &mut dyn FnMut(usize, usize)) 
         progress(done, total);
     }
     verify(ipa)
+}
+
+fn with_keychain_groups(profile: &Dictionary, own: &Dictionary) -> Dictionary {
+    let mut result = profile.clone();
+    let Some(team) = profile.get("com.apple.developer.team-identifier").and_then(Value::as_string) else { return result };
+    let Some(allowed) = profile.get("keychain-access-groups").and_then(Value::as_array) else { return result };
+    let Some(wanted) = own.get("keychain-access-groups").and_then(Value::as_array) else { return result };
+    let mut groups = allowed.clone();
+    for group in wanted.iter().filter_map(Value::as_string) {
+        let Some((prefix, suffix)) = group.split_once('.') else { continue };
+        if prefix.len() != 10 || !prefix.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) { continue; }
+        let mapped = format!("{team}.{suffix}");
+        let permits = allowed.iter().filter_map(Value::as_string).any(|p| p == mapped
+            || p.strip_suffix('*').is_some_and(|p| mapped.starts_with(p)));
+        if permits && !groups.iter().any(|v| v.as_string() == Some(&mapped)) { groups.push(mapped.into()); }
+    }
+    result.insert("keychain-access-groups".into(), Value::Array(groups));
+    result
+}
+
+fn drop_missing_sinf_paths(ipa: &mut Ipa, bundle: &str) -> Result<(), String> {
+    let path = format!("{bundle}/SC_Info/Manifest.plist");
+    let Some(entry) = ipa.files.get(&path) else { return Ok(()) };
+    let Ok(Value::Dictionary(mut manifest)) = plist::from_bytes::<Value>(&entry.data) else { return Ok(()) };
+    let Some(Value::Array(paths)) = manifest.get_mut("SinfReplicationPaths") else { return Ok(()) };
+    let before = paths.len();
+    paths.retain(|p| p.as_string().is_some_and(|p| ipa.files.contains_key(&format!("{bundle}/{p}"))));
+    if paths.len() == before { return Ok(()) }
+    let mut bytes = Vec::new();
+    if entry.data.starts_with(b"bplist00") { plist::to_writer_binary(&mut bytes, &manifest) }
+    else { plist::to_writer_xml(&mut bytes, &manifest) }.map_err(|e| e.to_string())?;
+    let mode = entry.mode;
+    ipa.put(&path, bytes, mode);
+    Ok(())
 }
 
 /// Checks the Info.plist and CodeResources slots of each main executable
@@ -968,5 +1010,62 @@ mod tests {
                    Sha256::digest(read("Payload/A.app/BariStoreIcon60x60@3x.png").0).to_vec());
         assert!(blob_at(&exe, 0x10000).is_some());
         assert_eq!(read("Payload/A.app/res.txt").0, b"resource".repeat(5000));
+    }
+
+    #[test]
+    fn resigning_keeps_permitted_keychain_groups_and_repairs_the_manifest() {
+        let identity = identity();
+        let mut own = Dictionary::new();
+        own.insert("keychain-access-groups".into(), Value::Array(vec!["OLDTEAM123.com.a.shared".into(), "com.apple.token".into()]));
+        let input_exe = codesign::sign_macho(&macho(0x8000), &Target { identifier: "com.a", entitlements: Some(&own),
+            info_plist: None, code_resources: None }, &identity).unwrap();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [("Payload/A.app/Info.plist", info("com.a", "A", &[])),
+            ("Payload/A.app/A", input_exe), ("unrelated.txt", b"outside payload".to_vec())] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(&bytes).unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("baristore-resign-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.ipa");
+        std::fs::write(&input, zip.finish().unwrap().into_inner()).unwrap();
+        let mut ipa = Ipa::read(&input, &|_, _| {}).unwrap();
+        assert!(!ipa.files.contains_key("unrelated.txt"));
+        let path = "Payload/A.app/SC_Info/Manifest.plist";
+        let manifest = Dictionary::from_iter([("SinfReplicationPaths", Value::Array(vec!["SC_Info/A.sinf".into(),
+            "PlugIns/Missing.appex/SC_Info/X.sinf".into()]))]);
+        let mut data = Vec::new();
+        plist::to_writer_binary(&mut data, &manifest).unwrap();
+        ipa.put(path, data, 0o644);
+        ipa.put("Payload/A.app/SC_Info/A.sinf", b"kept".to_vec(), 0o644);
+        ipa.put("Payload/A.app/libold.dylib", vec![0xCE, 0xFA, 0xED, 0xFE], 0o755);
+        let profile = Dictionary::from_iter([("com.apple.developer.team-identifier", "TEAMID1234".into()),
+            ("keychain-access-groups", Value::Array(vec!["TEAMID1234.com.a".into(), "TEAMID1234.*".into()]))]);
+        let plan = Plan { identity, bundles: HashMap::from([("Payload/A.app".into(), Signing {
+            new_id: "com.a".into(), profile: b"profile".to_vec(), entitlements: profile })]), info_edits: HashMap::new(), add_files: vec![] };
+        sign(&mut ipa, &plan, &mut |_, _| {}).unwrap();
+        let actual = codesign::signed_entitlements(&ipa.files["Payload/A.app/A"].data).unwrap();
+        assert_eq!(actual["keychain-access-groups"].as_array().unwrap(), &vec![Value::String("TEAMID1234.com.a".into()),
+            "TEAMID1234.*".into(), "TEAMID1234.com.a.shared".into()]);
+        assert!(!ipa.files.contains_key("Payload/A.app/libold.dylib"));
+        let fixed: Dictionary = plist::from_bytes(&ipa.files[path].data).unwrap();
+        assert!(ipa.files[path].data.starts_with(b"bplist00"));
+        assert_eq!(fixed["SinfReplicationPaths"].as_array().unwrap(), &[Value::String("SC_Info/A.sinf".into())]);
+        let output = dir.join("out.ipa");
+        ipa.write(&output).unwrap();
+        let reloaded = Ipa::read(&output, &|_, _| {}).unwrap();
+        verify(&reloaded).unwrap();
+        assert!(!reloaded.files.contains_key("unrelated.txt"));
+        drop((ipa, reloaded));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keychain_groups_never_exceed_the_profile_and_keep_default_first() {
+        let profile = Dictionary::from_iter([("com.apple.developer.team-identifier", "TEAMID1234".into()),
+            ("keychain-access-groups", Value::Array(vec!["TEAMID1234.com.allowed".into()]))]);
+        let own = Dictionary::from_iter([("keychain-access-groups", Value::Array(vec!["OLDTEAM123.com.forbidden".into(),
+            "OLDTEAM123.com.allowed".into(), "$(AppIdentifierPrefix)com.test".into()]))]);
+        assert_eq!(with_keychain_groups(&profile, &own), profile);
     }
 }

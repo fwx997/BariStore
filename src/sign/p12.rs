@@ -210,6 +210,9 @@ fn data_content<'a>(info: &[der::Tlv<'a>]) -> Result<&'a [u8], String> {
 /// BariStore, OpenSSL 3 and current Apple tools write it).
 pub fn open(p12: &[u8], password: &str) -> Result<(Vec<u8>, RsaPrivateKey), String> {
     let pfx = parts(&first(p12)?)?;
+    if pfx.len() > 2 {
+        return open_authenticated(p12, password);
+    }
     let auth_safe = data_content(&parts(pfx.get(1).ok_or("此 .p12 文件格式不受 BariStore 支持")?)?)?;
     let (mut certs, mut keys) = (Vec::new(), Vec::new());
     for info in parts(&first(auth_safe)?)? {
@@ -250,9 +253,54 @@ pub fn open(p12: &[u8], password: &str) -> Result<(Vec<u8>, RsaPrivateKey), Stri
     Ok((cert, key))
 }
 
+// The maintained RustCrypto reader verifies the MAC before accepting legacy
+// RC2/Triple DES or PBES2 archives. Plain SideSign key bags keep the reader above.
+fn open_authenticated(data: &[u8], password: &str) -> Result<(Vec<u8>, RsaPrivateKey), String> {
+    use p12_keystore::{KeyStore, KeyStoreEntry, Pkcs12ImportPolicy};
+    let store = KeyStore::from_pkcs12(data, password, Pkcs12ImportPolicy::Strict)
+        .map_err(|_| "证书密码错误。".to_string())?;
+    for (_, entry) in store.entries() {
+        let KeyStoreEntry::PrivateKeyChain(chain) = entry else { continue };
+        let Ok(key) = RsaPrivateKey::from_pkcs8_der(chain.key().as_der()) else { continue };
+        let public = key.to_public_key().to_pkcs1_der().map_err(|e| e.to_string())?;
+        let cert = chain.certs().iter().find(|c| der::cert_info(c.as_der())
+            .is_ok_and(|i| i.spki.windows(public.as_bytes().len()).any(|w| w == public.as_bytes())));
+        if let Some(cert) = cert { return Ok((cert.as_der().to_vec(), key)); }
+    }
+    Err("此 .p12 中没有与私钥匹配的证书。".into())
+}
+
+pub fn open_trying(data: &[u8], passwords: &[&str]) -> Result<(Vec<u8>, RsaPrivateKey), String> {
+    let mut failure = None;
+    for password in passwords {
+        match open(data, password) {
+            Ok(identity) => return Ok(identity),
+            Err(error) => { failure.get_or_insert(error); }
+        }
+    }
+    Err(failure.unwrap_or_else(|| "证书密码错误。".into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_altsign_side_sign_and_legacy_password_archives() {
+        let expected = RsaPrivateKey::from_pkcs8_der(include_bytes!("../../testdata/p12/key.pk8")).unwrap();
+        for (data, password) in [(include_bytes!("../../testdata/p12/altsign.p12").as_slice(), ""),
+            (include_bytes!("../../testdata/p12/openssl.p12").as_slice(), "5A3C9F01D2E4B6A8"),
+            (include_bytes!("../../testdata/p12/sidesign.p12").as_slice(), "unused")] {
+            assert_eq!(open(data, password).unwrap().1.to_public_key(), expected.to_public_key());
+        }
+        let blank = include_bytes!("../../testdata/p12/altsign.p12");
+        assert!(open(blank, "wrong-sent-password").is_err());
+        assert_eq!(open_trying(blank, &["wrong-sent-password", ""]).unwrap().1.to_public_key(), expected.to_public_key());
+        let mut corrupt = blank.to_vec();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 1;
+        assert!(open(&corrupt, "").is_err());
+    }
 
     #[test]
     fn openssl_opens_it() {

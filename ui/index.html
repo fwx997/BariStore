@@ -253,10 +253,11 @@ function pumpPics() {
 }
 /** Loads one picture into its box; `then` once it is there or failed. */
 function loadPic(img, then) {
-  let finished = false;
+  let finished = false, wait = 0;
   const done = (ok) => {
     if (finished) return;
     finished = true;
+    clearTimeout(wait);
     const box = img.parentNode;
     if (box) box.classList.remove("loading");
     if (ok) { img.classList.add("ok"); shownPics.add(img.dataset.src); }
@@ -266,7 +267,7 @@ function loadPic(img, then) {
   };
   img.onload = () => done(true);
   img.onerror = () => done(false);
-  setTimeout(() => done(img.complete && img.naturalWidth > 0), 30000);
+  wait = setTimeout(() => done(img.complete && img.naturalWidth > 0), 30000);
   img.src = img.dataset.src;
 }
 /** Hands the new pictures in `root` to the loader, and watches Featured's "more" row. */
@@ -1157,8 +1158,7 @@ function p12Sheet() {
   };
 }
 function importP12() {
-  const password = $("#p12pass").value.trim(), base64 = sheet.base64;
-  if (!password) { toast("请输入文件密码。"); return; }
+  const password = $("#p12pass").value, base64 = sheet.base64;
   closeSheet();
   act("import_certificate", { base64, password });
 }
@@ -1318,6 +1318,10 @@ function render() {
 }
 let selfChecked = false;
 function switchTab(t) {
+  if (tab !== t) {
+    if ($("#root").contains(document.activeElement)) document.activeElement.blur();
+    if (t === "featured") shown = BATCH;
+  }
   tab = t;
   render();
   window.scrollTo(0, 0);
@@ -1379,8 +1383,11 @@ async function loadCatalog() {
   act("catalog_refresh").then(() => setTimeout(loadCatalog, 800));
   act("check").then((r) => { S.vpn_message = r.ok ? "" : r.message; render(); });
   setInterval(() => { if (S || failures) poll(); }, 900);
-  // Back from the background: ask at once instead of at the next tick.
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  // A resumed web view may have lost its painted content while state stayed equal.
+  const repaint = () => { $("#root").dataset.html = ""; render(); };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); repaint(); } });
+  window.addEventListener("pageshow", repaint);
+  window.addEventListener("pagehide", () => { try { navigator.sendBeacon(T + "/api/left"); } catch {} });
   // Setup's first step moves on by itself once LocalDevVPN answers.
   setInterval(() => {
     if (S && needsSetup() && !S.setup.paired && S.setup.vpn !== true && !S.task) check();

@@ -1,0 +1,6 @@
+Synthetic certificate fixtures from FrizzleM/SideInstaller commit 5fb683b7c79a7351bd1b0de85464c24230d7189f, rust-core/testdata/p12. No user identity or credential. OpenSSL fixture password: 5A3C9F01D2E4B6A8; AltSign fixture: empty.
+
+altsign.p12 fa86653c8d4d5a4ee0770ba9955f29b1f429ed4ada6f97a3c63cb107e74744c8
+openssl.p12 aad6fc254a28920c6f1c77c15f06380db60f3fedefaef85662118c923caf935a
+sidesign.p12 f716c415f7604fa2c5a00de23ab7a260c5add9e4943b3ce7a7c8a66656824b13
+key.pk8 a0d5c7fbb8f5868c35a6a42bbdd10553c3425e0c1d6b11d3f598a91e7a837336

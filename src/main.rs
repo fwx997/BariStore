@@ -197,7 +197,58 @@ fn alive(pid: u32) -> bool {
 /// the socket timeouts a 64-bit program sets (SO_RCVTIMEO is 20 there; iSH
 /// takes only 66), so the wait is the channel's. One ping at a time: while
 /// the last one still waits for a hung server, the next counts as no answer.
-fn ping(port: u16, token: &str, wait: std::time::Duration) -> Option<bool> {
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+struct PingReply {
+    busy: bool,
+    #[serde(default)]
+    page_request: u64,
+    #[serde(default)]
+    page_open: bool,
+}
+
+#[derive(Default)]
+struct PageResume {
+    last: PingReply,
+    pending: Option<u64>,
+}
+
+impl PageResume {
+    fn suspended(&mut self) {
+        self.pending = self.last.page_open.then_some(self.last.page_request);
+    }
+
+    fn answered(&mut self, reply: PingReply) -> bool {
+        let reopen = self.pending.take().is_some_and(|before|
+            reply.page_open && !reply.busy && reply.page_request <= before);
+        self.last = reply;
+        reopen
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_lost_open_page_reopens_once_after_suspension() {
+        let active = PingReply { busy: false, page_request: 10, page_open: true };
+        let mut watcher = PageResume::default();
+        assert!(!watcher.answered(active));
+        watcher.suspended();
+        assert!(watcher.answered(active));
+        assert!(!watcher.answered(active));
+        watcher.suspended();
+        assert!(!watcher.answered(PingReply { page_request: 11, ..active }));
+        watcher.suspended();
+        assert!(!watcher.answered(PingReply { page_open: false, ..active }));
+        watcher.suspended();
+        assert!(!watcher.answered(active));
+        watcher.suspended();
+        assert!(!watcher.answered(PingReply { busy: true, ..active }));
+    }
+}
+
+fn ping(port: u16, token: &str, wait: std::time::Duration) -> Option<PingReply> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static WAITING: AtomicBool = AtomicBool::new(false);
     if WAITING.swap(true, Ordering::SeqCst) {
@@ -216,14 +267,15 @@ fn ping(port: u16, token: &str, wait: std::time::Duration) -> Option<bool> {
     rx.recv_timeout(wait).ok().flatten()
 }
 
-fn ask(port: u16, token: &str) -> Option<bool> {
+fn ask(port: u16, token: &str) -> Option<PingReply> {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
     write!(s, "GET /{token}/api/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
     let mut reply = Vec::new();
     s.take(4096).read_to_end(&mut reply).ok()?;
     let reply = String::from_utf8_lossy(&reply);
-    reply.starts_with("HTTP/1.1 200").then(|| reply.contains("\"busy\":true"))
+    if !reply.starts_with("HTTP/1.1 200") { return None; }
+    serde_json::from_str(reply.split_once("\r\n\r\n")?.1).ok()
 }
 
 /// What ended one server run.
@@ -257,6 +309,7 @@ fn watch(child: &mut std::process::Child, port: u16, token: &str, quit: &std::sy
     use std::time::{Duration, Instant};
     let (mut answered, mut tick, mut next_ping) = (Instant::now(), Instant::now(), Instant::now() + Duration::from_secs(5));
     let mut armed = false;
+    let mut page = PageResume::default();
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             return End::Exited(status);
@@ -269,12 +322,15 @@ fn watch(child: &mut std::process::Child, port: u16, token: &str, quit: &std::sy
         // server time to come back before judging it.
         if now.duration_since(tick) > Duration::from_secs(5) {
             answered = now;
+            page.suspended();
+            next_ping = now + Duration::from_secs(6);
         }
         tick = now;
         if now >= next_ping {
-            if ping(port, token, Duration::from_secs(5)).is_some() {
+            if let Some(reply) = ping(port, token, Duration::from_secs(5)) {
                 answered = Instant::now();
                 armed = true;
+                if page.answered(reply) { minis::open(&format!("http://127.0.0.1:{port}/{token}/")); }
             } else if armed && answered.elapsed() > HUNG {
                 logf!("supervisor: the server did not answer for {} s; restarting it", HUNG.as_secs());
                 let _ = child.kill();
@@ -357,7 +413,7 @@ fn supervise() -> ExitCode {
             say(&format!("请在 Open Minis 浏览器打开 {url}"));
         }
         say("正在接回原有 BariStore 会话。");
-        while ping(port, &token, std::time::Duration::from_secs(5)) == Some(true) {
+        while ping(port, &token, std::time::Duration::from_secs(5)).is_some_and(|reply| reply.busy) {
             if quit_asked(&quit_rx, std::time::Duration::from_secs(2)) {
                 return ExitCode::SUCCESS;
             }

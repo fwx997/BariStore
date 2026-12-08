@@ -393,16 +393,21 @@ async fn srp_login(gs: &GrandSlam, email: &str, password: &str) -> Result<Stage,
         bare_plist(&raw)
     }).ok_or_else(|| other("无法解密 Apple 会话数据"))?;
     let status = r2.get("Status").and_then(Value::as_dictionary).cloned().unwrap_or_default();
+    Ok(login_stage(&status, spd))
+}
+
+fn login_stage(status: &Dictionary, spd: Dictionary) -> Stage {
     match status.get("au").and_then(Value::as_string) {
-        Some("trustedDeviceSecondaryAuth") => return Ok(Stage::TrustedDevice { spd, sent: false }),
-        Some("secondaryAuth") => return Ok(Stage::Sms(spd)),
-        Some("repair") | None => {}
+        Some("trustedDeviceSecondaryAuth") => return Stage::TrustedDevice { spd, sent: false },
+        Some("secondaryAuth") => return Stage::Sms(spd),
+        Some("repair") => return Stage::LoggedIn(spd),
+        None => {}
         Some(other_step) => logf!("gsa: unknown extra step {other_step}; continuing"),
     }
     if status.get("hsc").and_then(Value::as_signed_integer) == Some(409) {
-        return Ok(Stage::TrustedDevice { spd, sent: true });
+        return Stage::TrustedDevice { spd, sent: true };
     }
-    Ok(Stage::LoggedIn(spd))
+    Stage::LoggedIn(spd)
 }
 
 /// HTTP failures from gsa.apple.com: a 503 is Apple refusing the request
@@ -802,6 +807,18 @@ pub async fn probe(server: &str, claim: Claim) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_is_authenticated_even_when_http_status_is_409() {
+        let mut status = Dictionary::new();
+        status.insert("au".into(), "repair".into());
+        status.insert("hsc".into(), 409i64.into());
+        assert!(matches!(login_stage(&status, Dictionary::new()), Stage::LoggedIn(_)));
+        status.remove("au");
+        assert!(matches!(login_stage(&status, Dictionary::new()), Stage::TrustedDevice { sent: true, .. }));
+        status.insert("au".into(), "secondaryAuth".into());
+        assert!(matches!(login_stage(&status, Dictionary::new()), Stage::Sms(_)));
+    }
 
     #[test]
     fn prompts_for_login_only_after_a_saved_session_is_missing_or_rejected() {

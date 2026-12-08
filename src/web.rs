@@ -18,6 +18,8 @@ use crate::logf;
 const PAGE: &str = include_str!("../ui/index.html");
 const RECOVERY_PAGE: &str = include_str!("../ui/recovery.html");
 const LOGO: &[u8] = include_bytes!("../assets/baristore.svg");
+static PAGE_REQUEST: AtomicU64 = AtomicU64::new(0);
+static PAGE_LEFT: AtomicBool = AtomicBool::new(true);
 
 /// Serves the page on 127.0.0.1:`port` under /`token`/ (both chosen by the
 /// supervisor, so a restarted server keeps the page's address).
@@ -101,7 +103,8 @@ async fn self_check(app: App, port: u16, token: String, rebind: std::sync::Arc<t
         tokio::time::sleep(Duration::from_secs(3)).await;
         // Late by far: Minis was suspended; judge only from now on.
         if last.elapsed() > Duration::from_secs(8) {
-            misses = 0;
+            // A failure immediately after suspension rebuilds the listener.
+            misses = 1;
         }
         let answered = tokio::time::timeout(Duration::from_secs(3), async {
             let mut s = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
@@ -183,6 +186,10 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
     let Some(route) = path.strip_prefix(prefix) else {
         return respond(&mut stream, "404 Not Found", "text/plain", b"").await;
     };
+    if !crate::recovery::active() && matches!(route, "/" | "" | "/api/state" | "/api/action") {
+        PAGE_REQUEST.fetch_add(1, Ordering::Relaxed);
+        PAGE_LEFT.store(false, Ordering::Relaxed);
+    }
     if crate::recovery::active() && !matches!(route, "/" | "" | "/logo.svg" | "/api/ping" | "/api/state" | "/api/action") {
         return respond(&mut stream, "404 Not Found", "text/plain", b"").await;
     }
@@ -239,8 +246,14 @@ async fn handle(mut stream: TcpStream, app: App, prefix: &str, port: u16) -> std
         ("GET", "/logo.svg") => respond(&mut stream, "200 OK", "image/svg+xml", LOGO).await,
         // The supervisor's check that this server still answers.
         ("GET", "/api/ping") => {
-            let s = json!({"boot": crate::app::boot_id(), "busy": app.busy()}).to_string();
+            let s = json!({"boot": crate::app::boot_id(), "busy": app.busy(),
+                "page_request": PAGE_REQUEST.load(Ordering::Relaxed),
+                "page_open": !PAGE_LEFT.load(Ordering::Relaxed)}).to_string();
             respond(&mut stream, "200 OK", "application/json", s.as_bytes()).await
+        }
+        ("POST", "/api/left") => {
+            PAGE_LEFT.store(true, Ordering::Relaxed);
+            respond(&mut stream, "204 No Content", "text/plain", b"").await
         }
         ("GET", "/api/state") => {
             let state = if crate::recovery::active() { app.recovery_snapshot() } else { app.snapshot() };

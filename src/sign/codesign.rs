@@ -487,9 +487,10 @@ pub fn sign_macho(data: &[u8], t: &Target, id: &Identity) -> Result<Vec<u8>, Str
     if magic != 0xCAFEBABE {
         return sign_thin(data, t, id);
     }
+    if data.len() < 8 { return Err("通用程序头无效".into()); }
     let be = |o: usize| u32::from_be_bytes(data[o..o + 4].try_into().unwrap());
     let count = be(4) as usize;
-    if count > 16 || data.len() < 8 + count * 20 {
+    if count == 0 || count > 16 || data.len() < 8 + count * 20 {
         return Err("通用程序头无效".into());
     }
     let mut slices = Vec::new();
@@ -497,8 +498,12 @@ pub fn sign_macho(data: &[u8], t: &Target, id: &Identity) -> Result<Vec<u8>, Str
         let b = 8 + i * 20;
         let (cpu, sub, off, size, align) = (be(b), be(b + 4), be(b + 8) as usize, be(b + 12) as usize, be(b + 16).max(4));
         let slice = data.get(off..off + size).ok_or("程序架构数据超出文件范围")?;
+        if is_32bit(slice) { continue; }
+        if align > 24 { return Err("通用程序的架构对齐无效".into()); }
         slices.push((cpu, sub, align, sign_thin(slice, t, id)?));
     }
+    let count = slices.len();
+    if count == 0 { return Err("此 IPA 含有 32 位程序，iOS 27 无法运行".into()); }
     let mut out = (0xCAFEBABEu32).to_be_bytes().to_vec();
     out.extend_from_slice(&(count as u32).to_be_bytes());
     let mut pos = 8 + count * 20;
@@ -519,6 +524,35 @@ pub fn sign_macho(data: &[u8], t: &Target, id: &Identity) -> Result<Vec<u8>, Str
         out.extend_from_slice(d);
     }
     Ok(out)
+}
+
+pub fn is_32bit(data: &[u8]) -> bool {
+    matches!(data.get(..4), Some([0xCE, 0xFA, 0xED, 0xFE]) | Some([0xFE, 0xED, 0xFA, 0xCE]))
+}
+
+/// Reads only the existing XML entitlement slot, before replacing a signature.
+pub fn signed_entitlements(data: &[u8]) -> Option<Dictionary> {
+    let thin = if data.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+        let count = u32::from_be_bytes(data.get(4..8)?.try_into().ok()?) as usize;
+        if count == 0 || count > 16 { return None; }
+        let slices = data.get(8..8 + count * 20)?;
+        let slice = slices.chunks_exact(20).find(|s| s[..4] == 0x0100000Cu32.to_be_bytes())?;
+        let at = u32::from_be_bytes(slice[8..12].try_into().ok()?) as usize;
+        let size = u32::from_be_bytes(slice[12..16].try_into().ok()?) as usize;
+        data.get(at..at.checked_add(size)?)?
+    } else { data };
+    let (_, at, size) = Thin::parse(thin).ok()?.signature?;
+    let signature = thin.get(at as usize..(at as usize).checked_add(size as usize)?)?;
+    let be = |at: usize| -> Option<usize> { Some(u32::from_be_bytes(signature.get(at..at + 4)?.try_into().ok()?) as usize) };
+    if be(0)? != CSMAGIC_EMBEDDED_SIGNATURE as usize || be(8)? > 64 { return None; }
+    for i in 0..be(8)? {
+        if be(12 + i * 8)? != SLOT_ENTITLEMENTS as usize { continue; }
+        let at = be(16 + i * 8)?;
+        if be(at)? != CSMAGIC_ENTITLEMENTS as usize { return None; }
+        let end = at.checked_add(be(at + 4)?)?;
+        return plist::from_bytes::<Value>(signature.get(at + 8..end)?).ok()?.into_dictionary();
+    }
+    None
 }
 
 #[cfg(test)]
@@ -585,6 +619,31 @@ pub mod tests {
             let at = be(16 + i * 8);
             sb[at..at + be(at + 4)].to_vec()
         })
+    }
+
+    #[test]
+    fn mixed_fat_code_keeps_signed_arm64_and_ignores_obsolete_armv7() {
+        let arm64 = macho(0x8000);
+        let mut fat = Vec::new();
+        for value in [0xCAFEBABEu32, 2, 12, 9, 0x1000, 4, 12, 0x0100000C, 0, 0x2000, arm64.len() as u32, 12] {
+            fat.extend_from_slice(&value.to_be_bytes());
+        }
+        fat.resize(0x1000, 0);
+        fat.extend_from_slice(&[0xCE, 0xFA, 0xED, 0xFE]);
+        fat.resize(0x2000, 0);
+        fat.extend_from_slice(&arm64);
+        let ent = Dictionary::from_iter([("get-task-allow", true.into())]);
+        let target = Target { identifier: "com.fixture", entitlements: Some(&ent), info_plist: None, code_resources: None };
+        let id = identity();
+        let signed = sign_macho(&fat, &target, &id).unwrap();
+        assert_eq!(u32::from_be_bytes(signed[4..8].try_into().unwrap()), 1);
+        assert_eq!(signed_entitlements(&signed), Some(ent));
+        for invalid in [&b"\xca\xfe\xba\xbe"[..], &b"\xcf\xfa\xed\xfe"[..], &[]] {
+            assert!(sign_macho(invalid, &target, &id).is_err());
+            assert!(signed_entitlements(invalid).is_none());
+        }
+        fat[4..8].copy_from_slice(&1u32.to_be_bytes());
+        assert!(sign_macho(&fat, &target, &id).is_err());
     }
 
     /// One pass gives a signature of the size its load command announces,

@@ -90,7 +90,7 @@ pub fn sources() -> Vec<Source> {
     let new: Vec<&(&str, &str)> = DEFAULT_SOURCES.iter().filter(|(u, _)| !seen.lines().any(|l| l == *u)).collect();
     if !new.is_empty() {
         for d in &new {
-            if !list.iter().any(|s| s.url == d.0) {
+            if !list.iter().any(|s| source_address(&s.url) == source_address(d.0)) {
                 list.push(source(d));
             }
         }
@@ -101,12 +101,30 @@ pub fn sources() -> Vec<Source> {
 
 /// Default sources the user's list does not have.
 pub fn suggested(list: &[Source]) -> Vec<Source> {
-    DEFAULT_SOURCES.iter().filter(|(u, _)| !list.iter().any(|s| s.url == *u))
+    DEFAULT_SOURCES.iter().filter(|(u, _)| !list.iter().any(|s| source_address(&s.url) == source_address(u)))
         .map(|(u, n)| Source { url: u.to_string(), name: n.to_string(), error: String::new() }).collect()
 }
 
 pub fn default_name(url: &str) -> Option<&'static str> {
-    DEFAULT_SOURCES.iter().find(|(u, _)| *u == url).map(|(_, n)| *n)
+    DEFAULT_SOURCES.iter().find(|(u, _)| source_address(u) == source_address(url)).map(|(_, n)| *n)
+}
+
+pub fn source_address(text: &str) -> String {
+    let Ok(url) = reqwest::Url::parse(text.trim()) else { return text.trim().to_string() };
+    let mut host = url.host_str().unwrap_or("").trim_start_matches("www.").to_lowercase();
+    if let Some(port) = url.port() { host.push_str(&format!(":{port}")); }
+    let mut parts: Vec<String> = url.path().split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
+    if host == "github.com" && parts.len() > 3 && matches!(parts[2].as_str(), "raw" | "blob") {
+        host = "raw.githubusercontent.com".into();
+        parts.remove(2);
+    }
+    if host == "raw.githubusercontent.com" && parts.len() > 2 {
+        parts[0].make_ascii_lowercase();
+        parts[1].make_ascii_lowercase();
+        if parts.get(2..4).is_some_and(|p| p == ["refs", "heads"]) { parts.remove(2); parts.remove(2); }
+    }
+    let query = url.query().filter(|q| *q != "raw=true").map(|q| format!("?{q}")).unwrap_or_default();
+    format!("{host}/{}{query}", parts.join("/"))
 }
 
 pub fn save_sources(list: &[Source]) {
@@ -429,7 +447,7 @@ pub async fn refresh() -> (Vec<App>, Vec<Source>) {
             }
             Err(e) => {
                 list[i].error = e;
-                cached.iter().filter(|a| a.versions.iter().any(|v| v.source_url == source.url)).cloned().collect()
+                cached_for_source(&cached, &source.url)
             }
         };
         for app in apps {
@@ -467,6 +485,14 @@ pub async fn refresh() -> (Vec<App>, Vec<Source>) {
 
 pub fn cached_catalog() -> Vec<App> {
     std::fs::read(state::path("catalog.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn cached_for_source(cached: &[App], source: &str) -> Vec<App> {
+    cached.iter().filter_map(|app| {
+        let mut copy = app.clone();
+        copy.versions.retain(|v| v.source_url == source);
+        (!copy.versions.is_empty()).then_some(copy)
+    }).collect()
 }
 
 /// Where `download` keeps `v`.
@@ -595,13 +621,12 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = cache_path(v);
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    if let Ok(meta) = std::fs::metadata(&path) {
-        let size_ok = v.size == 0 || meta.len() == v.size;
+    if path.is_file() {
         // Hashing a big IPA takes a while on Minis's emulated CPU: off the
         // async workers, a piece at a time (never the whole IPA in memory).
         let sha_ok = v.sha256.is_empty() || tokio::task::block_in_place(|| file_sha256(&path))
             .is_some_and(|h| h == v.sha256.to_lowercase());
-        if size_ok && sha_ok {
+        if sha_ok && valid_ipa(&path) {
             return Ok(path);
         }
     }
@@ -610,7 +635,8 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
     if !resp.status().is_success() {
         return Err(format!("下载失败：HTTP {}", resp.status()));
     }
-    let total = resp.content_length().unwrap_or(v.size);
+    let expected = resp.content_length();
+    let total = expected.unwrap_or(v.size);
     // Streamed to disk: only one chunk is in memory at a time.
     let partial = dir.join(format!("{name}.part"));
     let mut file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
@@ -630,17 +656,22 @@ pub async fn download(v: &Version, progress: &(dyn Fn(u64, u64) + Send + Sync)) 
     let fail = |e: String| { let _ = std::fs::remove_file(&partial); Err(e) };
     if let Err(e) = file.sync_all() { return fail(format!("无法保存下载的文件（{e}）。")); }
     drop(file);
-    if v.size > 0 && done != v.size {
-        return fail(format!("下载不完整（已接收 {done} / {} 字节）", v.size));
+    if let Some(expected) = expected.filter(|expected| done != *expected) {
+        return fail(format!("下载不完整（已接收 {done} / {expected} 字节）"));
     }
     if !v.sha256.is_empty() && hex::encode(hasher.finalize()) != v.sha256.to_lowercase() {
         return fail("下载文件与发布的 SHA-256 校验值不符".into());
     }
-    if head.get(..2) != Some(b"PK") {
+    if head.get(..2) != Some(b"PK") || !valid_ipa(&partial) {
         return fail("下载内容不是 IPA 安装包".into());
     }
     std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+fn valid_ipa(path: &std::path::Path) -> bool {
+    crate::sign::bundle::names(path).is_ok_and(|names| names.iter().any(|name|
+        name.starts_with("Payload/") && name.ends_with(".app/Info.plist") && name.matches('/').count() == 2))
 }
 
 #[cfg(test)]
@@ -749,5 +780,42 @@ mod tests {
         assert!(is_unusable(&serde_json::json!({"name": "0.6.4 (DO NOT USE)", "body": ""})));
         assert!(!stable_tag("0.7.0-alpha"));
         assert!(stable_tag("3.8.0"));
+    }
+
+    #[test]
+    fn failed_source_cache_cannot_override_another_sources_new_release() {
+        let src = Source { url: "https://a".into(), name: "A".into(), error: String::new() };
+        let doc = serde_json::json!({"apps": [{"name":"App", "bundleIdentifier":"app", "version":"1", "downloadURL":"https://a/app.ipa"}]});
+        let (_, mut apps) = parse_source(&doc, &src);
+        let mut other = apps[0].versions[0].clone();
+        other.source_url = "https://b".into();
+        apps[0].versions.push(other);
+        let retained = cached_for_source(&apps, &src.url);
+        assert_eq!(retained[0].versions.len(), 1);
+        assert_eq!(retained[0].versions[0].source_url, src.url);
+        assert_eq!(apps[0].versions.len(), 2);
+    }
+
+    #[test]
+    fn github_spellings_share_one_source_without_changing_case_sensitive_paths() {
+        assert_eq!(source_address("https://github.com/Owner/Repo/blob/refs/heads/main/apps.json?raw=true"),
+            source_address("https://raw.githubusercontent.com/owner/repo/main/apps.json"));
+        assert_eq!(source_address("https://Example.org/apps.json/"), source_address("http://example.org/apps.json"));
+        assert_ne!(source_address("https://example.org/A.json"), source_address("https://example.org/a.json"));
+    }
+
+    #[test]
+    fn cached_installers_require_a_complete_payload_zip() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("baristore-cache-{}.ipa", rand::random::<u64>()));
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("Payload/A.app/Info.plist", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"plist").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(valid_ipa(&path));
+        std::fs::write(&path, &bytes[..bytes.len() - 22]).unwrap();
+        assert!(!valid_ipa(&path));
+        std::fs::remove_file(path).unwrap();
     }
 }
