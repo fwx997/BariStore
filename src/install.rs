@@ -185,7 +185,8 @@ fn now() -> u64 {
 
 /// Apps whose own code needs an app group (and reads ALTAppGroups), with the
 /// group id each looks up (behaviour as documented by nab138/isideload).
-fn group_for(original_main: &str, team: &str, ipa: &Ipa) -> Option<String> {
+fn group_for(main: &bundle::Bundle, team: &str, ipa: &Ipa) -> Option<String> {
+    let original_main = main.id.as_str();
     let base = original_main.trim_end_matches(".Beta");
     if base == "com.kdt.livecontainer" && has_sidestore_framework(ipa) {
         return Some(format!("group.com.SideStore.SideStore.{team}"));
@@ -193,7 +194,18 @@ fn group_for(original_main: &str, team: &str, ipa: &Ipa) -> Option<String> {
     if base == "com.SideStore.SideStore" || base == "com.rileytestut.AltStore" || base == "com.kdt.livecontainer" {
         return Some(format!("group.{original_main}.{team}"));
     }
-    None
+    let binary = ipa.files.get(&format!("{}/{}", main.dir, main.executable))?;
+    let signed = crate::sign::codesign::signed_entitlements(&binary.data)?;
+    signed_group(&signed, team)
+}
+
+fn signed_group(signed: &Dictionary, team: &str) -> Option<String> {
+    let groups = signed.get("com.apple.security.application-groups")?.as_array()?;
+    let first = groups.first()?.as_string()?;
+    let name = first.strip_prefix("group.")?;
+    if name.is_empty() || name.contains('*') || name.chars().any(char::is_whitespace) { return None; }
+    let suffix = format!(".{team}");
+    Some(if first.ends_with(&suffix) { first.to_string() } else { format!("{first}{suffix}") })
 }
 
 pub fn new_identifier(original: &str, team: &str) -> String {
@@ -558,7 +570,7 @@ pub async fn prepare_and_sign(ctx: &Context<'_>, shared: &mut Option<Shared>, ip
     if !shared.on_device.contains(&ids[&main.dir]) {
         shared.on_device.push(ids[&main.dir].clone());
     }
-    let group = group_for(&main.id, team, &ipa);
+    let group = group_for(&main, team, &ipa);
     let group_id = match &group {
         Some(group) => portal.group_id(team, group).await.map_err(|e| e.to_string())?,
         None => None,
@@ -898,6 +910,18 @@ pub async fn install_signed(session: &Session, signed: &std::path::Path, entry: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_groups_keep_the_first_container_and_do_not_repeat_the_team() {
+        let mut signed = Dictionary::new();
+        assert_eq!(signed_group(&signed, "ACME"), None);
+        for first in ["group.example", "group.example.ACME", "group.*", ""] {
+            let groups = vec![Value::String(first.into()), Value::String("group.other".into())];
+            signed.insert("com.apple.security.application-groups".into(), Value::Array(groups));
+            let wanted = first.starts_with("group.example").then_some("group.example.ACME");
+            assert_eq!(signed_group(&signed, "ACME").as_deref(), wanted);
+        }
+    }
 
     #[test]
     fn combined_extensions_keep_their_ids_with_one_host_profile_and_shared_keychain() {

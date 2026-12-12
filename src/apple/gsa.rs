@@ -674,7 +674,8 @@ pub async fn login(email: &str, password: &str, ask: &CodeAsker, status: &(dyn F
             Ok(a) => a,
             Err(e) => {
                 logf!("gsa: {e}");
-                last = LoginError::Other(e);
+                // A failed server lookup cannot supersede an answer from Apple.
+                if attempts == 0 { last = LoginError::Other(e); }
                 continue;
             }
         };

@@ -22,16 +22,16 @@ use tokio_tungstenite::tungstenite::Message;
 use super::gsa::GrandSlam;
 use crate::{logf, state};
 
-/// macOS-library servers in siboot's (SideInstaller Auto's) order, then the
-/// Windows-library ones.
+/// Automatic defaults from BariStore 1.4.1. A chosen or previously working
+/// route still takes precedence; SideStore's live list adds other options.
 pub const SERVERS: &[&str] = &[
-    "https://new.ani.sidestore.io",
-    "https://mac-ani.jkcoxson.com",
-    "https://ani.iloader.app",
     "https://ani3.stikstore.app",
-    "https://ani.jkcoxson.com",
     "https://ani2.stikstore.app",
-    "https://win.ani.sidestore.io",
+    "https://ani2.iloader.app",
+    "https://anisette.lillq.me",
+    "https://ani.iloader.app",
+    "https://ani.jkcoxson.com",
+    "https://mac-ani.jkcoxson.com",
 ];
 
 const AKD_USER_AGENT: &str = "akd/1.0 CFNetwork/808.1.4";

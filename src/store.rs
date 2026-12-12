@@ -351,6 +351,42 @@ fn stable_tag(tag: &str) -> bool {
     !(t.contains("alpha") || t.contains("beta") || t.contains("rc") || t == "nightly")
 }
 
+const RELEASE_INDEX: &str = "https://raw.githubusercontent.com/barismd/BariStore/altsource/apps.json";
+
+async fn release_index(http: &reqwest::Client) -> Vec<App> {
+    let Ok(reply) = get(http, RELEASE_INDEX, "application/json").await else { return Vec::new() };
+    if !reply.status().is_success() { return Vec::new(); }
+    let Ok(doc) = reply.json::<Json>().await else { return Vec::new() };
+    let source = Source { url: RELEASE_INDEX.into(), name: "BariStore".into(), error: String::new() };
+    parse_source(&doc, &source).1
+}
+
+// Keep existing install origins and channels. The feed mirrors the nightly
+// into versions[] when no stable exists; that is still only a nightly.
+fn indexed_versions(pick: &Pick, index: &[App]) -> Vec<Version> {
+    let origin = format!("https://github.com/{}/releases", pick.repo);
+    let prefix = format!("{origin}/download/");
+    let candidates = index.iter().filter(|a| a.name == pick.name).flat_map(|a| &a.versions);
+    let mut versions: Vec<Version> = Vec::new();
+    for candidate in candidates {
+        let Some(path) = candidate.url.strip_prefix(&prefix) else { continue };
+        let Some((tag, file)) = path.split_once('/') else { continue };
+        let file = file.replace("%2B", "+").replace("%2b", "+");
+        if file.contains('/') || tag.is_empty() { continue; }
+        let matches = if pick.asset.starts_with('.') { file.ends_with(pick.asset) } else { file == pick.asset };
+        if !matches { continue; }
+        let track = match candidate.channel.as_str() {
+            "" if stable_tag(tag) => "stable",
+            "nightly" if pick.nightly && tag == "nightly" => "nightly",
+            _ => continue,
+        };
+        if versions.iter().any(|v| v.channel == track) { continue; }
+        versions.push(Version { channel: track.into(), source: "BariStore".into(),
+            source_url: origin.clone(), ..candidate.clone() });
+    }
+    versions
+}
+
 /// Stable: the newest non-pre-release whose tag is not alpha/beta/rc; if the
 /// developers mark it unusable, no stable is offered (we do not fall back to an
 /// older one). Nightly: the release tagged "nightly" (rolling; its asset date
@@ -358,6 +394,7 @@ fn stable_tag(tag: &str) -> bool {
 async fn picks(http: &reqwest::Client) -> Vec<App> {
     let mut out = Vec::new();
     let mut cache: BTreeMap<&str, Vec<Json>> = BTreeMap::new();
+    let mut fallback = None;
     for pick in PICKS {
         if !cache.contains_key(pick.repo) {
             let url = format!("https://api.github.com/repos/{}/releases?per_page=30", pick.repo);
@@ -391,6 +428,10 @@ async fn picks(http: &reqwest::Client) -> Vec<App> {
                     versions.push(release_version(rel, &a, "nightly", pick));
                 }
             }
+        }
+        if releases.is_empty() {
+            if fallback.is_none() { fallback = Some(release_index(http).await); }
+            versions = indexed_versions(pick, fallback.as_deref().unwrap_or_default());
         }
         if versions.is_empty() {
             continue;
@@ -677,6 +718,26 @@ fn valid_ipa(path: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_index_keeps_nightly_and_combined_builds_separate() {
+        let nightly = "https://github.com/SideStore/SideStore/releases/download/nightly/SideStore.ipa";
+        let combined = "https://github.com/LiveContainer/LiveContainer/releases/download/3.8.0/LiveContainer%2BSideStore.ipa";
+        let doc = serde_json::json!({"apps": [
+            {"name":"SideStore", "bundleIdentifier":"com.SideStore.SideStore", "versions":[{"downloadURL":nightly}],
+             "releaseChannels":[{"track":"nightly", "releases":[{"downloadURL":nightly}]}]},
+            {"name":"LiveContainer + SideStore", "bundleIdentifier":"com.kdt.livecontainer.sidestore",
+             "versions":[{"downloadURL":combined}]},
+            {"name":"LiveContainer", "bundleIdentifier":"com.kdt.livecontainer", "versions":[{"downloadURL":combined}]}
+        ]});
+        let src = Source { url: RELEASE_INDEX.into(), name: "BariStore".into(), error: String::new() };
+        let apps = parse_source(&doc, &src).1;
+        let ss = indexed_versions(&PICKS[0], &apps);
+        assert_eq!(ss.len(), 1);
+        assert_eq!(ss[0].channel, "nightly");
+        assert_eq!(indexed_versions(&PICKS[1], &apps)[0].channel, "stable");
+        assert!(indexed_versions(&PICKS[2], &apps).is_empty());
+    }
 
     #[test]
     fn parses_versions_and_legacy() {

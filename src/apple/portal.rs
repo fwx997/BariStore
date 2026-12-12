@@ -108,7 +108,29 @@ fn list<'d>(d: &'d Dictionary, k: &str) -> Vec<&'d Dictionary> {
     d.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_dictionary).collect()).unwrap_or_default()
 }
 
+// Portal reads also use POST. Never replay unknown endpoints or writes.
+fn retry_delays(endpoint: &str) -> &'static [u64] {
+    match endpoint {
+        "listTeams" | "listDevices" | "listAllDevelopmentCerts" | "listAppIds"
+        | "listApplicationGroups" | "downloadTeamProvisioningProfile" => &[2, 5],
+        _ => &[],
+    }
+}
+
 impl Portal<'_> {
+    async fn request(&self, url: &str, body: &[u8]) -> Result<Dictionary, (bool, PortalError)> {
+        let headers = self.headers().await.map_err(|e| (false, e))?;
+        let resp = self.gs.http.post(url).headers(headers).body(body.to_vec()).send().await
+            .map_err(|e| (e.is_timeout() || e.is_connect() || e.is_request(), err(format!("Apple 开发者服务请求失败：{e}"))))?;
+        let status = resp.status();
+        let data = resp.bytes().await.map_err(|e| (true, err(e.to_string())))?;
+        // Preserve structured Apple errors, even when they arrive with a 5xx.
+        plist::from_bytes(&data).map_err(|_| {
+            let detail: String = String::from_utf8_lossy(&data).chars().take(160).collect();
+            (status.is_server_error(), err(format!("Apple 开发者服务返回 HTTP {status}：{detail}")))
+        })
+    }
+
     async fn headers(&self) -> Result<reqwest::header::HeaderMap, PortalError> {
         let a = self.gs.portal_headers().await.map_err(err)?;
         let mut h = self.gs.base_headers(false);
@@ -130,13 +152,19 @@ impl Portal<'_> {
         if let Some(team) = team {
             body.insert("teamId".into(), Value::String(team.into()));
         }
-        let resp = self.gs.http.post(&url).headers(self.headers().await?)
-            .body(crate::pairing::record::plist_xml(&body)).send().await
-            .map_err(|e| err(format!("Apple 开发者服务请求失败：{e}")))?;
-        let status = resp.status();
-        let text = resp.text().await.map_err(|e| err(e.to_string()))?;
-        let reply: Dictionary = plist::from_bytes(text.as_bytes())
-            .map_err(|_| err(format!("Apple 开发者服务返回 HTTP {status}：{}", text.chars().take(160).collect::<String>())))?;
+        let data = crate::pairing::record::plist_xml(&body);
+        let mut delays = retry_delays(endpoint).iter();
+        let reply = loop {
+            match self.request(&url, &data).await {
+                Ok(reply) => break reply,
+                Err((false, error)) => return Err(error),
+                Err((true, error)) => {
+                    let Some(&delay) = delays.next() else { return Err(error) };
+                    logf!("portal: {endpoint}: retrying read in {delay}s");
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                }
+            }
+        };
         let code = reply.get("resultCode").and_then(Value::as_signed_integer).unwrap_or(0);
         if code != 0 {
             let message = reply.get("userString").or(reply.get("resultString"))
@@ -435,6 +463,16 @@ fn build_csr(key: &RsaPrivateKey) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_read_failures_do_not_replay_writes_or_unknown_actions() {
+        assert_eq!(retry_delays("listAllDevelopmentCerts"), &[2, 5]);
+        assert_eq!(retry_delays("downloadTeamProvisioningProfile"), &[2, 5]);
+        for endpoint in ["submitDevelopmentCSR", "revokeDevelopmentCert", "addDevice", "addAppId",
+                         "updateAppId", "assignApplicationGroupToAppId", "addApplicationGroup", "futureAction"] {
+            assert!(retry_delays(endpoint).is_empty(), "{endpoint}");
+        }
+    }
 
     #[test]
     fn csr_verifies_with_openssl() {
